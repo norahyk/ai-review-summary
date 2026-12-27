@@ -331,7 +331,73 @@ function parseNumericInput(raw: string): number | null {
   const trimmed = raw.trim()
   if (!trimmed) return null
   const parsed = Number(trimmed)
-  return Number.isFinite(parsed) ? parsed : null
+  if (!Number.isFinite(parsed)) return null
+  return Object.is(parsed, -0) ? 0 : parsed
+}
+
+function isValidPriceBound(value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && value <= MAX_PURCHASE_NUMBER
+}
+
+function isValidPositiveBound(value: number): boolean {
+  return Number.isFinite(value) && value > 0 && value <= MAX_PURCHASE_NUMBER
+}
+
+type NumericPurchaseEvaluation =
+  | {
+      readonly ok: true
+      readonly priceWithoutTax: number
+      readonly totalContentAmount: number
+      readonly unitMultiplier: number
+      readonly currentUnitPrice: number
+      readonly roundedUnitPrice: number
+    }
+  | {
+      readonly ok: false
+      readonly reason:
+        | 'invalid_base_unit_value'
+        | 'invalid_price'
+        | 'invalid_content_amount'
+        | 'invalid_unit_price'
+      readonly roundedUnitPrice: number | null
+    }
+
+function evaluateUnitPriceNumbers(params: {
+  readonly baseUnitValue: number
+  readonly priceWithoutTax: number | null
+  readonly totalContentAmount: number | null
+}): NumericPurchaseEvaluation {
+  if (!isValidPositiveBound(params.baseUnitValue)) {
+    return { ok: false, reason: 'invalid_base_unit_value', roundedUnitPrice: null }
+  }
+  if (params.priceWithoutTax === null || !isValidPriceBound(params.priceWithoutTax)) {
+    return { ok: false, reason: 'invalid_price', roundedUnitPrice: null }
+  }
+  if (
+    params.totalContentAmount === null ||
+    !isValidPositiveBound(params.totalContentAmount)
+  ) {
+    return { ok: false, reason: 'invalid_content_amount', roundedUnitPrice: null }
+  }
+  const unitMultiplier = params.totalContentAmount / params.baseUnitValue
+  const currentUnitPrice = params.priceWithoutTax / unitMultiplier
+  const roundedUnitPrice = roundUnitPrice(currentUnitPrice)
+  const validRounded = Number.isFinite(roundedUnitPrice) ? roundedUnitPrice : null
+  if (
+    !Number.isFinite(currentUnitPrice) ||
+    validRounded === null ||
+    !isValidPriceBound(validRounded)
+  ) {
+    return { ok: false, reason: 'invalid_unit_price', roundedUnitPrice: validRounded }
+  }
+  return {
+    ok: true,
+    priceWithoutTax: params.priceWithoutTax,
+    totalContentAmount: params.totalContentAmount,
+    unitMultiplier,
+    currentUnitPrice,
+    roundedUnitPrice: validRounded,
+  }
 }
 
 function roundAmount(value: number): number {
@@ -369,17 +435,10 @@ function normalizeRecordQuantity(record: PurchaseRecord): {
   readonly packCount: number
   readonly contentAmount: number
 } {
-  const hasValidBreakdown =
-    typeof record.unit_amount === 'number' &&
-    Number.isFinite(record.unit_amount) &&
-    record.unit_amount > 0 &&
-    typeof record.pack_count === 'number' &&
-    Number.isInteger(record.pack_count) &&
-    record.pack_count >= 1
-  if (hasValidBreakdown) {
+  if (hasValidRecordPackBreakdown(record)) {
     return {
-      unitAmount: record.unit_amount as number,
-      packCount: record.pack_count as number,
+      unitAmount: record.unit_amount,
+      packCount: record.pack_count,
       contentAmount: record.content_amount,
     }
   }
@@ -645,26 +704,13 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
     if (brand.item_id !== itemId) {
       return { ok: false, reason: 'brand_category_mismatch' }
     }
-    if (
-      !Number.isFinite(category.baseUnitValue) ||
-      category.baseUnitValue <= 0 ||
-      category.baseUnitValue > MAX_PURCHASE_NUMBER
-    ) {
+    if (!isValidPositiveBound(category.baseUnitValue)) {
       return { ok: false, reason: 'invalid_base_unit_value' }
     }
-    if (
-      !Number.isFinite(priceWithoutTax) ||
-      priceWithoutTax < 0 ||
-      priceWithoutTax > MAX_PURCHASE_NUMBER
-    ) {
+    if (!isValidPriceBound(priceWithoutTax)) {
       return { ok: false, reason: 'invalid_price' }
     }
-    if (
-      typeof rawUnitAmount !== 'number' ||
-      !Number.isFinite(rawUnitAmount) ||
-      rawUnitAmount <= 0 ||
-      rawUnitAmount > MAX_PURCHASE_NUMBER
-    ) {
+    if (typeof rawUnitAmount !== 'number' || !isValidPositiveBound(rawUnitAmount)) {
       return { ok: false, reason: 'invalid_content_amount' }
     }
     const packCount = rawPackCount === undefined ? 1 : rawPackCount
@@ -678,23 +724,13 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
       return { ok: false, reason: 'invalid_pack_count' }
     }
     const totalContentAmount = roundAmount(rawUnitAmount * packCount)
-    if (
-      !Number.isFinite(totalContentAmount) ||
-      totalContentAmount <= 0 ||
-      totalContentAmount > MAX_PURCHASE_NUMBER
-    ) {
-      return { ok: false, reason: 'invalid_content_amount' }
-    }
-    const unitMultiplier = totalContentAmount / category.baseUnitValue
-    const currentUnitPrice = priceWithoutTax / unitMultiplier
-    const roundedUnitPrice = roundUnitPrice(currentUnitPrice)
-    if (
-      !Number.isFinite(currentUnitPrice) ||
-      !Number.isFinite(roundedUnitPrice) ||
-      roundedUnitPrice < 0 ||
-      roundedUnitPrice > MAX_PURCHASE_NUMBER
-    ) {
-      return { ok: false, reason: 'invalid_unit_price' }
+    const numeric = evaluateUnitPriceNumbers({
+      baseUnitValue: category.baseUnitValue,
+      priceWithoutTax,
+      totalContentAmount,
+    })
+    if (!numeric.ok) {
+      return { ok: false, reason: numeric.reason }
     }
     return {
       ok: true,
@@ -702,10 +738,10 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
       brand,
       unitAmount: rawUnitAmount,
       packCount,
-      totalContentAmount,
-      unitMultiplier,
-      currentUnitPrice,
-      roundedUnitPrice,
+      totalContentAmount: numeric.totalContentAmount,
+      unitMultiplier: numeric.unitMultiplier,
+      currentUnitPrice: numeric.currentUnitPrice,
+      roundedUnitPrice: numeric.roundedUnitPrice,
     }
   }
 
@@ -934,23 +970,6 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
         priceChanged ||
         amountChanged
 
-      const isBaseUnitValid =
-        category !== null &&
-        Number.isFinite(category.baseUnitValue) &&
-        category.baseUnitValue > 0 &&
-        category.baseUnitValue <= MAX_PURCHASE_NUMBER
-      const isPriceValid =
-        parsedPrice !== null && parsedPrice >= 0 && parsedPrice <= MAX_PURCHASE_NUMBER
-      const isAmountValid =
-        parsedAmount !== null && parsedAmount > 0 && parsedAmount <= MAX_PURCHASE_NUMBER
-
-      let previewUnitPrice: number | null = null
-      if (!isReferenceMissing && isBaseUnitValid && isPriceValid && isAmountValid) {
-        const rawUnitPrice = parsedPrice / (parsedAmount / category.baseUnitValue)
-        const rounded = roundUnitPrice(rawUnitPrice)
-        previewUnitPrice = Number.isFinite(rounded) ? rounded : null
-      }
-
       if (isReferenceMissing) {
         return {
           hasChanges,
@@ -961,6 +980,13 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
           patch: null,
         }
       }
+
+      const numeric = evaluateUnitPriceNumbers({
+        baseUnitValue: category.baseUnitValue,
+        priceWithoutTax: parsedPrice,
+        totalContentAmount: parsedAmount,
+      })
+      const previewUnitPrice = numeric.roundedUnitPrice
 
       const selectedBrand = brandsById.get(draft.brandId)
       if (!draft.brandId) {
@@ -1005,54 +1031,47 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
         }
       }
 
-      if (!isBaseUnitValid) {
-        return {
-          hasChanges,
-          previewUnitPrice: null,
-          canSave: false,
-          validationError: 'カテゴリの基準単位が不正なため保存できません。',
-          patch: null,
-        }
-      }
-
-      if (!isPriceValid) {
-        return {
-          hasChanges,
-          previewUnitPrice: null,
-          canSave: false,
-          validationError:
-            parsedPrice !== null && parsedPrice > MAX_PURCHASE_NUMBER
-              ? '税抜価格は100,000,000円以下で入力してください。'
-              : '税抜価格は0以上の数値で入力してください。',
-          patch: null,
-        }
-      }
-
-      if (!isAmountValid) {
-        return {
-          hasChanges,
-          previewUnitPrice: null,
-          canSave: false,
-          validationError:
-            parsedAmount !== null && parsedAmount > MAX_PURCHASE_NUMBER
-              ? '総内容量は100,000,000以下で入力してください。'
-              : '総内容量は0より大きい数値で入力してください。',
-          patch: null,
-        }
-      }
-
-      if (
-        previewUnitPrice === null ||
-        previewUnitPrice < 0 ||
-        previewUnitPrice > MAX_PURCHASE_NUMBER
-      ) {
-        return {
-          hasChanges,
-          previewUnitPrice,
-          canSave: false,
-          validationError:
-            '算出される単価が上限（100,000,000円）を超えています。税抜価格または総内容量を見直してください。',
-          patch: null,
+      if (!numeric.ok) {
+        switch (numeric.reason) {
+          case 'invalid_base_unit_value':
+            return {
+              hasChanges,
+              previewUnitPrice: null,
+              canSave: false,
+              validationError: 'カテゴリの基準単位が不正なため保存できません。',
+              patch: null,
+            }
+          case 'invalid_price':
+            return {
+              hasChanges,
+              previewUnitPrice: null,
+              canSave: false,
+              validationError:
+                parsedPrice !== null && parsedPrice > MAX_PURCHASE_NUMBER
+                  ? '税抜価格は100,000,000円以下で入力してください。'
+                  : '税抜価格は0以上の数値で入力してください。',
+              patch: null,
+            }
+          case 'invalid_content_amount':
+            return {
+              hasChanges,
+              previewUnitPrice: null,
+              canSave: false,
+              validationError:
+                parsedAmount !== null && parsedAmount > MAX_PURCHASE_NUMBER
+                  ? '総内容量は100,000,000以下で入力してください。'
+                  : '総内容量は0より大きい数値で入力してください。',
+              patch: null,
+            }
+          case 'invalid_unit_price':
+            return {
+              hasChanges,
+              previewUnitPrice,
+              canSave: false,
+              validationError:
+                '算出される単価が上限（100,000,000円）を超えています。税抜価格または総内容量を見直してください。',
+              patch: null,
+            }
         }
       }
 
@@ -1077,15 +1096,15 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
           brand_id: draft.brandId,
           store_id: draft.storeId,
           purchase_date: draft.purchaseDate,
-          price_without_tax: parsedPrice,
-          content_amount: parsedAmount,
+          price_without_tax: numeric.priceWithoutTax,
+          content_amount: numeric.totalContentAmount,
           ...(preservePackBreakdown
             ? {
                 unit_amount: record.unit_amount,
                 pack_count: record.pack_count,
               }
             : {}),
-          unit_price: previewUnitPrice,
+          unit_price: numeric.roundedUnitPrice,
         },
       }
     },

@@ -114,12 +114,12 @@ async function getDisplayedRecordIds(page: Page): Promise<string[]> {
     )
 }
 
-test.describe('購入履歴の編集・削除 (Issue #3)', () => {
+test.describe('購入記録の編集・削除 (Issue #3)', () => {
   test.beforeEach(async () => {
     await clearEmulators(E2E_PROJECT_ID)
   })
 
-  test('1. 履歴一覧の表示・タップ/キーボードでのダイアログ開閉・バリデーション・同一カテゴリ内ブランド絞り込み', async ({
+  test('1. 購入履歴一覧の表示・タップ/キーボードでのダイアログ開閉・バリデーション・同一カテゴリ内ブランド絞り込み', async ({
     page,
   }) => {
     await setupSeededUser([
@@ -215,6 +215,23 @@ test.describe('購入履歴の編集・削除 (Issue #3)', () => {
     await expect(saveButton).toBeDisabled()
     await expect(dialog).toContainText('総内容量は100,000,000以下で入力してください。')
 
+    // Unit-price overflow (> 100,000,000) while price & contentAmount are individually in bounds
+    await priceInput.fill('10000000')
+    await amountInput.fill('0.001')
+    await expect(saveButton).toBeDisabled()
+    await expect(dialog).toContainText(
+      '算出される単価が上限（100,000,000円）を超えています。'
+    )
+
+    // Empty purchase date disables 保存する and shows validation feedback
+    await priceInput.fill('385')
+    await amountInput.fill('770')
+    await dialog.getByLabel('購入日').fill('')
+    await expect(saveButton).toBeDisabled()
+    await expect(dialog).toContainText(
+      '購入日は正しい日付（YYYY-MM-DD）で入力してください。'
+    )
+
     // Cancel closes dialog
     await dialog.getByRole('button', { name: 'キャンセル' }).click()
     await expect(dialog).toBeHidden()
@@ -293,7 +310,20 @@ test.describe('購入履歴の編集・削除 (Issue #3)', () => {
     await expect(updatedCard).toContainText('¥360')
     await expect(updatedCard).toContainText('単価 40円')
 
-    // Reload page and confirm persistence
+    // Immediately navigate to category detail page WITHOUT reloading to verify in-memory benchmark (相場) sync
+    await page.getByRole('link', { name: '判定・記録' }).click()
+    await expect(page.getByRole('heading', { name: 'カテゴリを選択' })).toBeVisible()
+    await page.getByRole('link', { name: '食器用洗剤' }).click()
+    await expect(page.getByRole('heading', { name: '食器用洗剤' })).toBeVisible()
+
+    await expect(page.getByText('直近 (2026-03-10)')).toBeVisible()
+    await expect(page.getByText('最安 (2026-03-10)')).toBeVisible()
+    await expect(page.getByText('¥360 / 900ml').first()).toBeVisible()
+    await expect(page.getByText('単価: 40.0円').first()).toBeVisible()
+
+    // Navigate back to history, reload page, and confirm persistence
+    await page.getByRole('link', { name: '履歴' }).click()
+    await expect(page.getByRole('heading', { name: '最近の購入履歴' })).toBeVisible()
     await page.reload()
     await expect(page.getByRole('heading', { name: '最近の購入履歴' })).toBeVisible()
     await expect.poll(() => getDisplayedRecordIds(page)).toEqual(['rec-target', 'rec-mid'])
@@ -316,17 +346,6 @@ test.describe('購入履歴の編集・削除 (Issue #3)', () => {
     const persistedCreatedAt = readTimestampField(persisted, 'created_at')
     expect(persistedCreatedAt).toBeDefined()
     expect(new Date(persistedCreatedAt!).toISOString()).toBe(originalCreatedAt)
-
-    // Navigate to category detail page and verify benchmarks (相場) updated immediately
-    await page.getByRole('link', { name: '判定・記録' }).click()
-    await expect(page.getByRole('heading', { name: 'カテゴリを選択' })).toBeVisible()
-    await page.getByRole('link', { name: '食器用洗剤' }).click()
-    await expect(page.getByRole('heading', { name: '食器用洗剤' })).toBeVisible()
-
-    await expect(page.getByText('直近 (2026-03-10)')).toBeVisible()
-    await expect(page.getByText('最安 (2026-03-10)')).toBeVisible()
-    await expect(page.getByText('¥360 / 900ml').first()).toBeVisible()
-    await expect(page.getByText('単価: 40.0円').first()).toBeVisible()
   })
 
   test('3. 内訳付き購入記録の編集互換性 (firestore.rules isValidPackBreakdown)', async ({
@@ -439,7 +458,19 @@ test.describe('購入履歴の編集・削除 (Issue #3)', () => {
     await expect(recordCard(page, 'rec-newest')).toHaveCount(0)
     await expect(recordCard(page, 'rec-older')).toBeVisible()
 
-    // Persist across reload and verify deleted in Firestore
+    // Immediately verify category detail benchmarks (相場) updated to rec-older WITHOUT reloading
+    await page.getByRole('link', { name: '判定・記録' }).click()
+    await expect(page.getByRole('heading', { name: 'カテゴリを選択' })).toBeVisible()
+    await page.getByRole('link', { name: '食器用洗剤' }).click()
+    await expect(page.getByRole('heading', { name: '食器用洗剤' })).toBeVisible()
+    await expect(page.getByText('直近 (2026-02-01)')).toBeVisible()
+    await expect(page.getByText('最安 (2026-02-01)')).toBeVisible()
+    await expect(page.getByText('¥400 / 800ml').first()).toBeVisible()
+    await expect(page.getByText('単価: 50.0円').first()).toBeVisible()
+
+    // Navigate back to history, reload, and confirm persistence + Firestore deletion
+    await page.getByRole('link', { name: '履歴' }).click()
+    await expect(page.getByRole('heading', { name: '最近の購入履歴' })).toBeVisible()
     await page.reload()
     await expect(page.getByRole('heading', { name: '最近の購入履歴' })).toBeVisible()
     await expect(recordCard(page, 'rec-older')).toBeVisible()
@@ -450,15 +481,6 @@ test.describe('購入履歴の編集・削除 (Issue #3)', () => {
       `households/${HOUSEHOLD_ID}/purchase_records/rec-newest`
     )
     expect(deletedDoc).toBeNull()
-
-    // Verify category detail benchmarks updated to rec-older
-    await page.getByRole('link', { name: '判定・記録' }).click()
-    await page.getByRole('link', { name: '食器用洗剤' }).click()
-    await expect(page.getByRole('heading', { name: '食器用洗剤' })).toBeVisible()
-    await expect(page.getByText('直近 (2026-02-01)')).toBeVisible()
-    await expect(page.getByText('最安 (2026-02-01)')).toBeVisible()
-    await expect(page.getByText('¥400 / 800ml').first()).toBeVisible()
-    await expect(page.getByText('単価: 50.0円').first()).toBeVisible()
   })
 
   test('5. 同時削除エラーと自動再同期・参照欠損レコード（ブランド欠損/店舗欠損）の挙動', async ({
@@ -577,6 +599,42 @@ test.describe('購入履歴の編集・削除 (Issue #3)', () => {
         `households/${HOUSEHOLD_ID}/purchase_records/rec-missing-store`
       )
       expect(readStringField(recovered, 'store_id')).toBe('store-aeon')
+    })
+
+    await test.step('保存時の通信エラーでダイアログが開いたままエラー表示され、復帰後に再試行で保存できる', async () => {
+      await recordCard(page, 'rec-missing-store').click()
+      await expect(dialog).toBeVisible()
+
+      await dialog.getByLabel('税抜価格').fill('280')
+      await expect(dialog.getByTestId('unit-price-preview')).toHaveText('40円 / 100ml')
+
+      const commitRoutePattern = '**/documents:commit*'
+      await page.route(commitRoutePattern, (route) => route.abort('failed'))
+      try {
+        await dialog.getByRole('button', { name: '保存する' }).click()
+
+        // Firestore transaction runner retries transient network errors before surfacing failure
+        const alert = dialog.getByRole('alert')
+        await expect(alert).toBeVisible({ timeout: 25_000 })
+        await expect(alert).toContainText('購入記録の更新に失敗しました')
+        await expect(dialog).toBeVisible()
+        await expect(dialog.getByLabel('税抜価格')).toHaveValue('280')
+      } finally {
+        await page.unroute(commitRoutePattern)
+      }
+
+      // Retry after network recovery succeeds
+      await dialog.getByRole('button', { name: '保存する' }).click()
+      await expect(dialog).toBeHidden()
+      await expect(recordCard(page, 'rec-missing-store')).toContainText('¥280')
+      await expect(recordCard(page, 'rec-missing-store')).toContainText('単価 40円')
+
+      const retried = await getDocument(
+        E2E_PROJECT_ID,
+        `households/${HOUSEHOLD_ID}/purchase_records/rec-missing-store`
+      )
+      expect(readNumberField(retried, 'price_without_tax')).toBe(280)
+      expect(readNumberField(retried, 'unit_price')).toBe(40)
     })
   })
 })

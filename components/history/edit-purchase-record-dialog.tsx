@@ -106,18 +106,19 @@ function EditPurchaseRecordDialogBody({
     setSubmitError(null)
   }
 
-  const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (inFlightRef.current || !evaluation?.canSave || !evaluation.patch) return
+  const runSubmit = async (
+    action: Exclude<SubmittingAction, null>,
+    execute: () => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>
+  ) => {
+    if (inFlightRef.current) return
 
     inFlightRef.current = true
     setIsSubmitting(true)
-    setSubmittingAction('save')
+    setSubmittingAction(action)
     setSubmitError(null)
-    setIsConfirmingDelete(false)
 
     try {
-      const result = await updateRecord(recordId, evaluation.patch)
+      const result = await execute()
       if (result.ok) {
         setIsSubmitting(false)
         onClose()
@@ -131,27 +132,15 @@ function EditPurchaseRecordDialogBody({
     }
   }
 
+  const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (isConfirmingDelete || !evaluation?.canSave || !evaluation.patch) return
+    const patch = evaluation.patch
+    await runSubmit('save', () => updateRecord(recordId, patch))
+  }
+
   const handleConfirmDelete = async () => {
-    if (inFlightRef.current) return
-
-    inFlightRef.current = true
-    setIsSubmitting(true)
-    setSubmittingAction('delete')
-    setSubmitError(null)
-
-    try {
-      const result = await deleteRecord(recordId)
-      if (result.ok) {
-        setIsSubmitting(false)
-        onClose()
-        return
-      }
-      setSubmitError(result.error)
-    } finally {
-      inFlightRef.current = false
-      setIsSubmitting(false)
-      setSubmittingAction(null)
-    }
+    await runSubmit('delete', () => deleteRecord(recordId))
   }
 
   if (!workspace || !evaluation) {
@@ -185,7 +174,7 @@ function EditPurchaseRecordDialogBody({
     )
   }
 
-  const isEditDisabled = isSubmitting || workspace.isReferenceMissing
+  const isEditDisabled = isSubmitting || isConfirmingDelete || workspace.isReferenceMissing
   const unitPricePreviewText =
     evaluation.previewUnitPrice !== null && workspace.category
       ? `${evaluation.previewUnitPrice}円 / ${workspace.category.baseUnitLabel}`

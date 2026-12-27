@@ -9,6 +9,7 @@ import {
   type Brand,
   type HouseholdCreateResult,
   type HouseholdDeleteResult,
+  type HouseholdMutationResult,
   type Item,
   type ItemPackSettingsPatch,
   type NewBrandInput,
@@ -31,7 +32,7 @@ export type HouseholdDataContextValue = {
   priceBook: PriceBook
   refetch: () => Promise<void>
   addItem: (input: NewItemInput) => Promise<HouseholdCreateResult<Item>>
-  updateItem: (itemId: string, patch: ItemPackSettingsPatch) => Promise<HouseholdCreateResult<Item>>
+  updateItem: (itemId: string, patch: ItemPackSettingsPatch) => Promise<HouseholdMutationResult<Item>>
   deleteItem: (itemId: string) => Promise<HouseholdDeleteResult>
   addBrand: (input: NewBrandInput) => Promise<HouseholdCreateResult<Brand>>
   deleteBrand: (brandId: string) => Promise<HouseholdDeleteResult>
@@ -41,7 +42,7 @@ export type HouseholdDataContextValue = {
   updateRecord: (
     recordId: string,
     input: UpdatePurchaseRecordInput
-  ) => Promise<HouseholdCreateResult<PurchaseRecord>>
+  ) => Promise<HouseholdMutationResult<PurchaseRecord>>
   deleteRecord: (recordId: string) => Promise<HouseholdDeleteResult>
 }
 

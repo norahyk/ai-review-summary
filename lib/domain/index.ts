@@ -26,15 +26,18 @@ export {
 export {
   createHouseholdStore,
   createInMemoryHouseholdRepository,
+  normalizePurchaseRecordPayload,
   PURCHASE_RECORD_NOT_FOUND_MESSAGE,
   PurchaseRecordNotFoundError,
   type HouseholdCreateResult,
   type HouseholdDeleteResult,
+  type HouseholdMutationResult,
   type HouseholdRepository,
   type HouseholdStore,
   type HouseholdStoreOptions,
   type HouseholdStoreState,
   type InMemoryHouseholdRepository,
+  type NormalizedPurchaseRecordPayload,
 } from './household-store'
 
 export {

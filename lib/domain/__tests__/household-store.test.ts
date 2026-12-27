@@ -653,6 +653,87 @@ describe('HouseholdStore mutations, cascade deletes & PriceBook sync', () => {
     expect(store.getState().householdId).toBe('hh-b')
     expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(['rec-b-1'])
   })
+
+  it('returns HOUSEHOLD_SWITCHED_ERROR and preserves new household when switching households during concurrent-delete refetch', async () => {
+    const deferredRefetchA = createDeferred<HouseholdSnapshot>()
+    const baseRepo = createInMemoryHouseholdRepository({
+      'hh-a': SEED_HOUSEHOLD_A,
+      'hh-b': {
+        items: [
+          {
+            id: 'item-b',
+            name: '洗濯洗剤',
+            location: 'ランドリー',
+            base_unit_label: '100g',
+            base_unit_value: 100,
+          },
+        ],
+        brands: [{ id: 'brand-b', item_id: 'item-b', name: 'アタック', package_type: 'bottle' }],
+        stores: [{ id: 'store-b', name: 'イオン' }],
+        records: [
+          {
+            id: 'rec-b-1',
+            brand_id: 'brand-b',
+            store_id: 'store-b',
+            price_without_tax: 300,
+            content_amount: 600,
+            unit_price: 50,
+            purchase_date: '2026-12-05',
+          },
+        ],
+      },
+    })
+
+    let hhAFetchCount = 0
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      fetchSnapshot(hid) {
+        if (hid === 'hh-a') {
+          hhAFetchCount += 1
+          if (hhAFetchCount === 2) {
+            return deferredRefetchA.promise
+          }
+        }
+        return baseRepo.fetchSnapshot(hid)
+      },
+    }
+
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    // Simulate another device deleting rec-detergent-1 so updateRecord triggers PurchaseRecordNotFoundError -> refetch
+    await baseRepo.deleteRecord('hh-a', 'rec-detergent-1')
+
+    const updatePromise = store.updateRecord('rec-detergent-1', {
+      brand_id: 'brand-cucute',
+      store_id: 'store-cosmos',
+      price_without_tax: 260,
+      content_amount: 700,
+      unit_price: 37.1,
+      purchase_date: '2026-11-01',
+    })
+
+    // Wait for updateRecord to reject with PurchaseRecordNotFoundError and enter refetch
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(hhAFetchCount).toBe(2)
+
+    // Switch household while the concurrent-delete refetch is still in flight
+    await store.syncAuth(false, 'hh-b')
+    expect(store.getState().householdId).toBe('hh-b')
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(['rec-b-1'])
+
+    // Now resolve the stale hh-a refetch
+    deferredRefetchA.resolve(await baseRepo.fetchSnapshot('hh-a'))
+    const updateRes = await updatePromise
+
+    expect(updateRes).toEqual({
+      ok: false,
+      error: '世帯が切り替わったため操作を反映できませんでした。',
+    })
+    expect(store.getState().householdId).toBe('hh-b')
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(['rec-b-1'])
+  })
 })
 
 describe('HouseholdStore pack settings & record breakdown support', () => {

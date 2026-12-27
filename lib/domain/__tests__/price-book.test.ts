@@ -1186,10 +1186,10 @@ describe('PriceBook.evaluatePurchaseRecordEdit', () => {
     expect(equivalent.canSave).toBe(false)
     expect(equivalent.patch).toBeNull()
 
-    // 0 yen price is valid
+    // 0 yen price (including -0 input) is valid and normalized to +0
     const zeroPrice = book.evaluatePurchaseRecordEdit('rec-1', {
       ...ws.initialDraft,
-      priceWithoutTax: '0',
+      priceWithoutTax: '-0',
     })!
     expect(zeroPrice).toEqual({
       hasChanges: true,
@@ -1205,6 +1205,7 @@ describe('PriceBook.evaluatePurchaseRecordEdit', () => {
         unit_price: 0,
       },
     })
+    expect(Object.is(zeroPrice.patch?.price_without_tax, -0)).toBe(false)
   })
 
   it('rejects cross-category brand, missing/invalid store, invalid calendar date, and out-of-range numeric inputs with Japanese GLOSSARY messages', () => {

@@ -42,13 +42,37 @@ export interface HouseholdRepository {
   deleteRecord(householdId: string, recordId: string): Promise<void>
 }
 
-export type HouseholdCreateResult<T> =
+export type HouseholdMutationResult<T> =
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly error: string }
+
+export type HouseholdCreateResult<T> = HouseholdMutationResult<T>
 
 export type HouseholdDeleteResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly error: string }
+
+export type NormalizedPurchaseRecordPayload = Omit<PurchaseRecord, 'id'>
+
+export function normalizePurchaseRecordPayload(
+  input: NewPurchaseRecordInput | UpdatePurchaseRecordInput
+): NormalizedPurchaseRecordPayload {
+  const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
+  return {
+    brand_id: input.brand_id,
+    store_id: input.store_id,
+    purchase_date: input.purchase_date,
+    price_without_tax: Number(input.price_without_tax),
+    content_amount: Number(input.content_amount),
+    ...(hasBreakdown
+      ? {
+          unit_amount: Number(input.unit_amount),
+          pack_count: Math.trunc(Number(input.pack_count)),
+        }
+      : {}),
+    unit_price: Number(input.unit_price),
+  }
+}
 
 export type HouseholdStoreState = {
   readonly householdId: string | null
@@ -68,7 +92,7 @@ export interface HouseholdStore {
   syncAuth(authLoading: boolean, householdId: string | null): Promise<void>
   refetch(): Promise<void>
   addItem(input: NewItemInput): Promise<HouseholdCreateResult<Item>>
-  updateItem(itemId: string, patch: ItemPackSettingsPatch): Promise<HouseholdCreateResult<Item>>
+  updateItem(itemId: string, patch: ItemPackSettingsPatch): Promise<HouseholdMutationResult<Item>>
   deleteItem(itemId: string): Promise<HouseholdDeleteResult>
   addBrand(input: NewBrandInput): Promise<HouseholdCreateResult<Brand>>
   deleteBrand(brandId: string): Promise<HouseholdDeleteResult>
@@ -78,7 +102,7 @@ export interface HouseholdStore {
   updateRecord(
     recordId: string,
     input: UpdatePurchaseRecordInput
-  ): Promise<HouseholdCreateResult<PurchaseRecord>>
+  ): Promise<HouseholdMutationResult<PurchaseRecord>>
   deleteRecord(recordId: string): Promise<HouseholdDeleteResult>
 }
 
@@ -290,11 +314,17 @@ export function createHouseholdStore(
     }
   }
 
-  const runCreate = async <T>(
+  const runMutation = async <T>(
     fallbackError: string,
     persist: (householdId: string) => Promise<T>,
-    apply: (snapshot: HouseholdSnapshot, created: T) => HouseholdSnapshot
-  ): Promise<HouseholdCreateResult<T>> => {
+    apply: (snapshot: HouseholdSnapshot, mutated: T) => HouseholdSnapshot,
+    mutationOptions?: {
+      readonly onError?: (
+        error: unknown,
+        targetHouseholdId: string
+      ) => Promise<HouseholdMutationResult<T> | null>
+    }
+  ): Promise<HouseholdMutationResult<T>> => {
     const targetHouseholdId = state.householdId
     if (!targetHouseholdId) {
       return { ok: false, error: NO_HOUSEHOLD_ERROR }
@@ -302,13 +332,25 @@ export function createHouseholdStore(
     const capturedSession = sessionVersion
 
     try {
-      const created = await persist(targetHouseholdId)
+      const mutated = await persist(targetHouseholdId)
       if (sessionVersion !== capturedSession) {
         return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
       }
-      applySnapshotTransition((current) => apply(current, created))
-      return { ok: true, data: created }
+      applySnapshotTransition((current) => apply(current, mutated))
+      return { ok: true, data: mutated }
     } catch (error) {
+      if (sessionVersion !== capturedSession) {
+        return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
+      }
+      if (mutationOptions?.onError) {
+        const handled = await mutationOptions.onError(error, targetHouseholdId)
+        if (sessionVersion !== capturedSession) {
+          return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
+        }
+        if (handled) {
+          return handled
+        }
+      }
       return { ok: false, error: extractErrorMessage(error, fallbackError) }
     }
   }
@@ -395,7 +437,7 @@ export function createHouseholdStore(
     },
 
     addItem(input: NewItemInput) {
-      return runCreate(
+      return runMutation(
         'カテゴリの追加に失敗しました。通信状況を確認して再度お試しください。',
         (hid) => repository.createItem(hid, input),
         applyAddItem
@@ -403,7 +445,7 @@ export function createHouseholdStore(
     },
 
     updateItem(itemId: string, patch: ItemPackSettingsPatch) {
-      return runCreate(
+      return runMutation(
         'カテゴリの更新に失敗しました。通信状況を確認して再度お試しください。',
         (hid) => repository.updateItem(hid, itemId, patch),
         applyUpdateItem
@@ -419,7 +461,7 @@ export function createHouseholdStore(
     },
 
     addBrand(input: NewBrandInput) {
-      return runCreate(
+      return runMutation(
         'ブランドの追加に失敗しました。通信状況を確認して再度お試しください。',
         (hid) => repository.createBrand(hid, input),
         applyAddBrand
@@ -435,7 +477,7 @@ export function createHouseholdStore(
     },
 
     addStore(input: NewStoreInput) {
-      return runCreate(
+      return runMutation(
         '店舗の追加に失敗しました。通信状況を確認して再度お試しください。',
         (hid) => repository.createStore(hid, input),
         applyAddStore
@@ -451,46 +493,31 @@ export function createHouseholdStore(
     },
 
     addRecord(input: NewPurchaseRecordInput) {
-      return runCreate(
+      return runMutation(
         '購入記録の保存に失敗しました。通信状況や入力内容を確認して再度お試しください。',
         (hid) => repository.createRecord(hid, input),
         applyAddRecord
       )
     },
 
-    async updateRecord(recordId: string, input: UpdatePurchaseRecordInput) {
-      const targetHouseholdId = state.householdId
-      if (!targetHouseholdId) {
-        return { ok: false, error: NO_HOUSEHOLD_ERROR }
-      }
-      const capturedSession = sessionVersion
-
-      try {
-        const updated = await repository.updateRecord(targetHouseholdId, recordId, input)
-        if (sessionVersion !== capturedSession) {
-          return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
+    updateRecord(recordId: string, input: UpdatePurchaseRecordInput) {
+      return runMutation(
+        '購入記録の更新に失敗しました。通信状況や入力内容を確認して再度お試しください。',
+        (hid) => repository.updateRecord(hid, recordId, input),
+        applyUpdateRecord,
+        {
+          onError: async (error, targetHouseholdId) => {
+            if (error instanceof PurchaseRecordNotFoundError) {
+              await loadHousehold(targetHouseholdId)
+              return {
+                ok: false,
+                error: extractErrorMessage(error, PURCHASE_RECORD_NOT_FOUND_MESSAGE),
+              }
+            }
+            return null
+          },
         }
-        applySnapshotTransition((current) => applyUpdateRecord(current, updated))
-        return { ok: true, data: updated }
-      } catch (error) {
-        if (sessionVersion !== capturedSession) {
-          return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
-        }
-        if (error instanceof PurchaseRecordNotFoundError) {
-          await loadHousehold(targetHouseholdId)
-          return {
-            ok: false,
-            error: extractErrorMessage(error, PURCHASE_RECORD_NOT_FOUND_MESSAGE),
-          }
-        }
-        return {
-          ok: false,
-          error: extractErrorMessage(
-            error,
-            '購入記録の更新に失敗しました。通信状況や入力内容を確認して再度お試しください。'
-          ),
-        }
-      }
+      )
     },
 
     deleteRecord(recordId: string) {
@@ -612,21 +639,9 @@ export function createInMemoryHouseholdRepository(
     },
 
     async createRecord(householdId: string, input: NewPurchaseRecordInput) {
-      const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
       const created: PurchaseRecord = {
         id: `record-${nextId++}`,
-        brand_id: input.brand_id,
-        store_id: input.store_id,
-        price_without_tax: Number(input.price_without_tax),
-        content_amount: Number(input.content_amount),
-        ...(hasBreakdown
-          ? {
-              unit_amount: Number(input.unit_amount),
-              pack_count: Math.trunc(Number(input.pack_count)),
-            }
-          : {}),
-        unit_price: Number(input.unit_price),
-        purchase_date: input.purchase_date,
+        ...normalizePurchaseRecordPayload(input),
       }
       households.set(householdId, applyAddRecord(getOrCreate(householdId), created))
       return { ...created }
@@ -641,21 +656,9 @@ export function createInMemoryHouseholdRepository(
       if (!current.records.some((r) => r.id === recordId)) {
         throw new PurchaseRecordNotFoundError()
       }
-      const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
       const updated: PurchaseRecord = {
         id: recordId,
-        brand_id: input.brand_id,
-        store_id: input.store_id,
-        price_without_tax: Number(input.price_without_tax),
-        content_amount: Number(input.content_amount),
-        ...(hasBreakdown
-          ? {
-              unit_amount: Number(input.unit_amount),
-              pack_count: Math.trunc(Number(input.pack_count)),
-            }
-          : {}),
-        unit_price: Number(input.unit_price),
-        purchase_date: input.purchase_date,
+        ...normalizePurchaseRecordPayload(input),
       }
       households.set(householdId, applyUpdateRecord(current, updated))
       return { ...updated }

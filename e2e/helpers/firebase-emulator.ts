@@ -1,3 +1,11 @@
+import type {
+  Brand,
+  ComparisonMetric,
+  Item,
+  PurchaseRecord,
+  StoreDef,
+} from '../../lib/domain/types'
+
 export const E2E_PROJECT_ID = 'demo-kaidoki-checker'
 
 const AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199'
@@ -34,39 +42,10 @@ export type FirestoreDocument = {
   readonly updateTime?: string
 }
 
-export type SeedItem = {
-  readonly id: string
-  readonly name: string
-  readonly icon_name?: string | null
-  readonly location?: string | null
-  readonly base_unit_label: string
-  readonly base_unit_value: number
-  readonly pack_input_enabled?: boolean
-  readonly pack_unit_label?: string | null
-}
-
-export type SeedBrand = {
-  readonly id: string
-  readonly item_id: string
-  readonly name: string
-  readonly package_type?: 'bottle' | 'refill' | 'box' | null
-}
-
-export type SeedStore = {
-  readonly id: string
-  readonly name: string
-}
-
-export type SeedPurchaseRecord = {
-  readonly id: string
-  readonly brand_id: string
-  readonly store_id: string
-  readonly purchase_date: string
-  readonly price_without_tax: number
-  readonly content_amount: number
-  readonly unit_price: number
-  readonly unit_amount?: number
-  readonly pack_count?: number
+export type SeedItem = Readonly<Item>
+export type SeedBrand = Readonly<Brand>
+export type SeedStore = Readonly<StoreDef>
+export type SeedPurchaseRecord = Readonly<PurchaseRecord> & {
   readonly created_at?: string
 }
 
@@ -77,7 +56,7 @@ export type SeedHouseholdOptions = {
   readonly user: {
     readonly uid: string
     readonly email: string
-    readonly primary_comparison_metric?: 'LATEST' | 'AVG3' | 'MIN1Y'
+    readonly primary_comparison_metric?: ComparisonMetric
   }
   readonly items: readonly SeedItem[]
   readonly brands: readonly SeedBrand[]

@@ -19,6 +19,7 @@ import {
 import { getFirebaseErrorCode, translateFirestoreError } from '@/lib/firebase/firebase-errors'
 import {
   isPackageTypeValue,
+  normalizePurchaseRecordPayload,
   PACKAGE_TYPES,
   PurchaseRecordNotFoundError,
   type Brand,
@@ -286,36 +287,17 @@ export function createFirestoreHouseholdRepository(
     createRecord(householdId: string, input: NewPurchaseRecordInput): Promise<PurchaseRecord> {
       return withFirestoreError('購入記録の保存', async () => {
         const db = resolveDb()
-        const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
-        const breakdown = hasBreakdown
-          ? {
-              unit_amount: Number(input.unit_amount),
-              pack_count: Math.trunc(Number(input.pack_count)),
-            }
-          : {}
-        const payload = {
-          brand_id: input.brand_id,
-          store_id: input.store_id,
-          purchase_date: input.purchase_date,
-          price_without_tax: Number(input.price_without_tax),
-          content_amount: Number(input.content_amount),
-          ...breakdown,
-          unit_price: Number(input.unit_price),
-          created_at: serverTimestamp(),
-        }
+        const normalized = normalizePurchaseRecordPayload(input)
         const ref = await addDoc(
           collection(db, 'households', householdId, 'purchase_records'),
-          payload
+          {
+            ...normalized,
+            created_at: serverTimestamp(),
+          }
         )
         return {
           id: ref.id,
-          brand_id: payload.brand_id,
-          store_id: payload.store_id,
-          purchase_date: payload.purchase_date,
-          price_without_tax: payload.price_without_tax,
-          content_amount: payload.content_amount,
-          ...breakdown,
-          unit_price: payload.unit_price,
+          ...normalized,
         }
       })
     },
@@ -327,28 +309,13 @@ export function createFirestoreHouseholdRepository(
     ): Promise<PurchaseRecord> {
       return withFirestoreError('購入記録の更新', async () => {
         const db = resolveDb()
-        const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
-        const breakdown = hasBreakdown
-          ? {
-              unit_amount: Number(input.unit_amount),
-              pack_count: Math.trunc(Number(input.pack_count)),
-            }
-          : {}
-        const baseFields = {
-          brand_id: input.brand_id,
-          store_id: input.store_id,
-          purchase_date: input.purchase_date,
-          price_without_tax: Number(input.price_without_tax),
-          content_amount: Number(input.content_amount),
-          unit_price: Number(input.unit_price),
-        }
+        const normalized = normalizePurchaseRecordPayload(input)
+        const hasBreakdown =
+          normalized.unit_amount !== undefined && normalized.pack_count !== undefined
         const firestorePayload = hasBreakdown
-          ? {
-              ...baseFields,
-              ...breakdown,
-            }
+          ? normalized
           : {
-              ...baseFields,
+              ...normalized,
               unit_amount: deleteField(),
               pack_count: deleteField(),
             }
@@ -372,8 +339,7 @@ export function createFirestoreHouseholdRepository(
         }
         return {
           id: recordId,
-          ...baseFields,
-          ...breakdown,
+          ...normalized,
         }
       })
     },
