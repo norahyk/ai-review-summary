@@ -130,14 +130,14 @@ Supabase 上に保存されている既存データ（`households`, `items`, `br
 
 ### 事前準備
 1. Supabase プロジェクトが一時停止（Paused）している場合、Supabase ダッシュボードから一時的に **Restore** します。
-2. Supabase ダッシュボードの **Project Settings > API** から `Project URL` と `service_role` キーを控えます。
+2. Supabase ダッシュボードの **Project Settings > API Keys** から `Project URL` と **Secret key（`sb_secret_...`）** を控えます（※Legacy タブの `service_role` キーでも可）。
 3. Firebase Console の **プロジェクト設定 > サービスアカウント > 新しい秘密鍵の生成** から JSON キーをダウンロードし、プロジェクトルートに `firebase-service-account.json` として保存します（`.gitignore` により Git 管理対象から自動除外されます）。
 
 ### 移行コマンドの実行
 1. まず `--dry-run` と `--export` を付けてデータ取得・バックアップ・変換件数を確認します：
    ```bash
    SUPABASE_URL=https://<your-project>.supabase.co \
-   SUPABASE_SERVICE_ROLE_KEY=<service-role-key> \
+   SUPABASE_SECRET_KEY=<sb_secret_...> \
    GOOGLE_APPLICATION_CREDENTIALS=./firebase-service-account.json \
    bun run scripts/migrate-supabase-to-firestore.ts --dry-run --export ./supabase-export.json
    ```

@@ -4,9 +4,10 @@
  *
  * 使い方 (方法A: Supabase REST API から直接エクスポートして投入):
  *   SUPABASE_URL=https://xxx.supabase.co \
- *   SUPABASE_SERVICE_ROLE_KEY=eyJ... \
+ *   SUPABASE_SECRET_KEY=sb_secret_... \
  *   GOOGLE_APPLICATION_CREDENTIALS=./firebase-service-account.json \
  *   bun run scripts/migrate-supabase-to-firestore.ts --dry-run
+ *   (※旧 JWT の service_role キーを使う場合は SUPABASE_SERVICE_ROLE_KEY でも可)
  *
  * 使い方 (方法B: 既存の JSON ファイルから投入):
  *   GOOGLE_APPLICATION_CREDENTIALS=./firebase-service-account.json \
@@ -59,22 +60,27 @@ function parseArgs(argv: string[]) {
 
 async function fetchAllRowsFromSupabase<T>(
   supabaseUrl: string,
-  serviceRoleKey: string,
+  secretKey: string,
   table: string
 ): Promise<T[]> {
   const rows: T[] = []
   let offset = 0
+  const isNewSecretKey = secretKey.startsWith('sb_secret_')
 
   while (true) {
     const endpoint = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/${table}?select=*&order=id.asc`
-    const response = await fetch(endpoint, {
-      headers: {
-        apikey: serviceRoleKey,
-        Authorization: `Bearer ${serviceRoleKey}`,
-        Range: `${offset}-${offset + PAGE_SIZE - 1}`,
-        'Range-Unit': 'items',
-      },
-    })
+    const headers: Record<string, string> = {
+      apikey: secretKey,
+      Range: `${offset}-${offset + PAGE_SIZE - 1}`,
+      'Range-Unit': 'items',
+    }
+    // New sb_secret_* keys are opaque (not JWTs) and must only be sent in the apikey header.
+    // Legacy service_role JWT keys require Authorization: Bearer as well.
+    if (!isNewSecretKey) {
+      headers.Authorization = `Bearer ${secretKey}`
+    }
+
+    const response = await fetch(endpoint, { headers })
 
     // PostgREST returns 416 when offset equals exact row count (e.g., exact multiple of PAGE_SIZE)
     if (response.status === 416) {
@@ -105,17 +111,17 @@ async function loadPayload(inputPath: string | null, exportPath: string | null):
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
 
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (!supabaseUrl || !secretKey) {
     throw new Error(
-      'SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY を環境変数に指定するか、--input <json-path> を指定してください。'
+      'SUPABASE_URL と SUPABASE_SECRET_KEY（または旧 SUPABASE_SERVICE_ROLE_KEY）を環境変数に指定するか、--input <json-path> を指定してください。'
     )
   }
 
   console.log(`Fetching tables from Supabase (${supabaseUrl})...`)
   const [households, items, brands, stores, purchase_records] = await Promise.all(
-    TABLES.map((table) => fetchAllRowsFromSupabase(supabaseUrl, serviceRoleKey, table))
+    TABLES.map((table) => fetchAllRowsFromSupabase(supabaseUrl, secretKey, table))
   )
 
   const payload: SupabaseExportPayload = {
