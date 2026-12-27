@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 
 export default function LoginPage() {
   const router = useRouter()
-  const { user, loading, configured, signInWithGoogle, signInWithEmail, signUpWithEmail } = useAuth()
+  const { user, profile, loading, configured, signInWithGoogle, signInWithEmail, signUpWithEmail } = useAuth()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -19,17 +19,16 @@ export default function LoginPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!loading && user) {
+    if (!loading && user && profile) {
       router.replace('/')
     }
-  }, [loading, user, router])
+  }, [loading, user, profile, router])
 
   const handleGoogleSignIn = async () => {
     setErrorMessage(null)
     setSubmitting('google')
     try {
       await signInWithGoogle()
-      router.replace('/')
     } catch (error) {
       setErrorMessage(getAuthErrorMessage(error))
     } finally {
@@ -50,7 +49,6 @@ export default function LoginPage() {
       } else {
         await signUpWithEmail(email.trim(), password)
       }
-      router.replace('/')
     } catch (error) {
       setErrorMessage(getAuthErrorMessage(error))
     } finally {

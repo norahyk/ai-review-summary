@@ -1,8 +1,11 @@
+export function getFirebaseErrorCode(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code: unknown }).code)
+    : ''
+}
+
 export function getAuthErrorMessage(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : ''
+  const code = getFirebaseErrorCode(error)
 
   switch (code) {
     case 'auth/invalid-credential':

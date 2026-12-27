@@ -49,12 +49,17 @@ function AccountFormFields({
       setSaving(true)
       setNotification(null)
 
-      await saveProfile({
+      const updated = await saveProfile({
         full_name: fullname || null,
         username: username || null,
         website: website || null,
         household_id: householdId,
       })
+
+      setFullname(updated.full_name ?? '')
+      setUsername(updated.username ?? '')
+      setWebsite(updated.website ?? '')
+      setHouseholdId(updated.household_id)
 
       setNotification({
         type: 'success',
@@ -154,6 +159,7 @@ function AccountFormFields({
           <Input
             id="fullName"
             type="text"
+            maxLength={100}
             placeholder="山田 太郎"
             value={fullname}
             onChange={(e) => setFullname(e.target.value)}
@@ -171,6 +177,7 @@ function AccountFormFields({
           <Input
             id="username"
             type="text"
+            maxLength={50}
             placeholder="yamada_taro"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -188,6 +195,7 @@ function AccountFormFields({
           <Input
             id="website"
             type="url"
+            maxLength={300}
             placeholder="https://example.com"
             value={website}
             onChange={(e) => setWebsite(e.target.value)}
@@ -206,6 +214,7 @@ function AccountFormFields({
             <Input
               id="household_id"
               type="text"
+              maxLength={128}
               placeholder="パートナーのコードを入力して合流"
               value={householdId}
               onChange={(e) => setHouseholdId(e.target.value)}
@@ -214,9 +223,13 @@ function AccountFormFields({
             <Button
               type="button"
               variant="secondary"
-              onClick={() => {
-                navigator.clipboard.writeText(householdId)
-                setNotification({ type: 'success', message: '招待コードをコピーしました' })
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(householdId)
+                  setNotification({ type: 'success', message: '招待コードをコピーしました' })
+                } catch {
+                  setNotification({ type: 'error', message: 'クリップボードへのコピーに失敗しました' })
+                }
               }}
             >
               コピー

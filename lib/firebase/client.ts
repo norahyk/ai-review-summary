@@ -11,7 +11,11 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 }
 
-let emulatorsConnected = false
+const EMULATOR_FLAG_KEY = '__firebaseEmulatorsConnected' as const
+
+type GlobalWithEmulatorFlag = typeof globalThis & {
+  [EMULATOR_FLAG_KEY]?: boolean
+}
 
 export function isFirebaseConfigured(): boolean {
   return Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.authDomain)
@@ -25,14 +29,15 @@ export function getFirebaseApp(): FirebaseApp {
 }
 
 function connectEmulatorsIfEnabled(auth: Auth, db: Firestore): void {
+  const globalObj = globalThis as GlobalWithEmulatorFlag
   if (
-    emulatorsConnected ||
+    globalObj[EMULATOR_FLAG_KEY] ||
     typeof window === 'undefined' ||
     process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATOR !== 'true'
   ) {
     return
   }
-  emulatorsConnected = true
+  globalObj[EMULATOR_FLAG_KEY] = true
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
   connectFirestoreEmulator(db, '127.0.0.1', 8080)
 }

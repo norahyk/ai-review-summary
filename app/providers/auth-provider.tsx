@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   GoogleAuthProvider,
@@ -11,27 +11,28 @@ import {
   signOut,
   type User,
 } from 'firebase/auth'
-import { Loader2 } from 'lucide-react'
+import { AlertCircle, Loader2, LogOut, RefreshCw } from 'lucide-react'
 import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from '@/lib/firebase/client'
 import {
   ensureUserProfile,
-  fetchUserProfile,
   updateUserProfile,
   type ProfileUpdateInput,
   type UserProfile,
 } from '@/lib/firebase/profile'
+import { Button } from '@/components/ui/button'
 
 type AuthContextValue = {
   user: User | null
   profile: UserProfile | null
   householdId: string | null
   loading: boolean
+  profileError: string | null
   configured: boolean
   signInWithGoogle: () => Promise<void>
   signInWithEmail: (email: string, password: string) => Promise<void>
   signUpWithEmail: (email: string, password: string) => Promise<void>
   signOutUser: () => Promise<void>
-  refreshProfile: () => Promise<void>
+  retryProfile: () => Promise<void>
   saveProfile: (input: ProfileUpdateInput) => Promise<UserProfile>
 }
 
@@ -42,6 +43,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(configured)
+  const [profileError, setProfileError] = useState<string | null>(null)
+  const requestSeqRef = useRef(0)
+
+  const loadProfileForUser = useCallback(async (firebaseUser: User, seq: number) => {
+    const db = getFirebaseDb()
+    try {
+      const ensured = await ensureUserProfile(db, firebaseUser)
+      if (requestSeqRef.current !== seq) return
+      setProfile(ensured)
+      setProfileError(null)
+    } catch (error) {
+      if (requestSeqRef.current !== seq) return
+      console.error('Failed to initialize user profile:', error)
+      setProfile(null)
+      setProfileError('プロフィール情報の読み込みに失敗しました。通信環境や Firebase 設定を確認して再試行してください。')
+    } finally {
+      if (requestSeqRef.current === seq) {
+        setLoading(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!configured) {
@@ -49,27 +71,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const auth = getFirebaseAuth()
-    const db = getFirebaseDb()
+    const seqRef = requestSeqRef
 
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      try {
-        setUser(firebaseUser)
-        if (firebaseUser) {
-          const ensured = await ensureUserProfile(db, firebaseUser)
-          setProfile(ensured)
-        } else {
-          setProfile(null)
-        }
-      } catch (error) {
-        console.error('Failed to initialize user profile:', error)
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      const seq = ++seqRef.current
+      setUser(firebaseUser)
+      setProfileError(null)
+
+      if (firebaseUser) {
+        setLoading(true)
         setProfile(null)
-      } finally {
+        void loadProfileForUser(firebaseUser, seq)
+      } else {
+        setProfile(null)
         setLoading(false)
       }
     })
 
-    return () => unsubscribe()
-  }, [configured])
+    return () => {
+      seqRef.current++
+      unsubscribe()
+    }
+  }, [configured, loadProfileForUser])
 
   const signInWithGoogle = useCallback(async () => {
     const auth = getFirebaseAuth()
@@ -88,19 +111,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const signOutUser = useCallback(async () => {
+    requestSeqRef.current++
     const auth = getFirebaseAuth()
     await signOut(auth)
+    setUser(null)
     setProfile(null)
+    setProfileError(null)
+    setLoading(false)
   }, [])
 
-  const refreshProfile = useCallback(async () => {
+  const retryProfile = useCallback(async () => {
     if (!user) return
-    const db = getFirebaseDb()
-    const latest = await fetchUserProfile(db, user.uid)
-    if (latest) {
-      setProfile(latest)
-    }
-  }, [user])
+    const seq = ++requestSeqRef.current
+    setLoading(true)
+    setProfileError(null)
+    await loadProfileForUser(user, seq)
+  }, [user, loadProfileForUser])
 
   const saveProfile = useCallback(
     async (input: ProfileUpdateInput) => {
@@ -122,12 +148,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profile,
         householdId: profile?.household_id ?? null,
         loading,
+        profileError,
         configured,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
         signOutUser,
-        refreshProfile,
+        retryProfile,
         saveProfile,
       }}
     >
@@ -145,7 +172,7 @@ export function useAuth() {
 }
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { user, loading, configured } = useAuth()
+  const { user, profile, loading, profileError, configured, retryProfile, signOutUser } = useAuth()
   const router = useRouter()
 
   useEffect(() => {
@@ -171,6 +198,37 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
+  if (profileError || !profile) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-6">
+        <div className="max-w-sm w-full space-y-4 text-center">
+          <AlertCircle className="w-10 h-10 text-destructive mx-auto" />
+          <p className="text-sm font-medium text-foreground">
+            {profileError || 'アカウントの初期化に失敗しました。'}
+          </p>
+          <div className="flex flex-col gap-2">
+            <Button type="button" onClick={() => void retryProfile()} className="w-full">
+              <RefreshCw className="w-4 h-4 mr-2" />
+              再試行する
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={async () => {
+                await signOutUser()
+                router.replace('/login')
+              }}
+              className="w-full"
+            >
+              <LogOut className="w-4 h-4 mr-2" />
+              ログアウト
+            </Button>
+          </div>
+        </div>
       </div>
     )
   }

@@ -8,6 +8,7 @@ import {
   writeBatch,
   type Firestore,
 } from 'firebase/firestore'
+import { getFirebaseErrorCode } from '@/lib/firebase/auth-errors'
 
 export type ComparisonMetric = 'LATEST' | 'AVG3' | 'MIN1Y'
 
@@ -20,21 +21,23 @@ export type UserProfile = {
   primary_comparison_metric: ComparisonMetric
 }
 
-export type ProfileUpdateInput = {
+export type ProfileUpdateInput = Partial<{
   full_name: string | null
   username: string | null
   website: string | null
   household_id: string
-  primary_comparison_metric?: ComparisonMetric
+  primary_comparison_metric: ComparisonMetric
+}>
+
+const VALID_METRICS: readonly ComparisonMetric[] = ['LATEST', 'AVG3', 'MIN1Y']
+const DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/
+
+export function isComparisonMetric(value: unknown): value is ComparisonMetric {
+  return typeof value === 'string' && VALID_METRICS.includes(value as ComparisonMetric)
 }
 
-const VALID_METRICS: ComparisonMetric[] = ['LATEST', 'AVG3', 'MIN1Y']
-
 function normalizeMetric(value: unknown): ComparisonMetric {
-  if (typeof value === 'string' && VALID_METRICS.includes(value as ComparisonMetric)) {
-    return value as ComparisonMetric
-  }
-  return 'LATEST'
+  return isComparisonMetric(value) ? value : 'LATEST'
 }
 
 export async function fetchUserProfile(db: Firestore, uid: string): Promise<UserProfile | null> {
@@ -62,10 +65,11 @@ export async function ensureUserProfile(db: Firestore, user: User): Promise<User
 
   const householdRef = doc(collection(db, 'households'))
   const userRef = doc(db, 'users', user.uid)
+  const sanitizedDisplayName = user.displayName?.trim().slice(0, 100) || null
 
   const initialProfile: UserProfile = {
     email: user.email || '',
-    full_name: user.displayName || null,
+    full_name: sanitizedDisplayName,
     username: null,
     website: null,
     household_id: householdRef.id,
@@ -74,7 +78,7 @@ export async function ensureUserProfile(db: Firestore, user: User): Promise<User
 
   const batch = writeBatch(db)
   batch.set(householdRef, {
-    name: user.displayName || 'My Household',
+    name: sanitizedDisplayName || 'My Household',
     created_by: user.uid,
     created_at: serverTimestamp(),
   })
@@ -93,37 +97,70 @@ export async function updateUserProfile(
   currentProfile: UserProfile,
   input: ProfileUpdateInput
 ): Promise<UserProfile> {
-  const trimmedHouseholdId = input.household_id.trim()
-  if (!trimmedHouseholdId) {
-    throw new Error('招待コード（共有グループID）を入力してください。')
+  const patch: Record<string, unknown> = {
+    updated_at: serverTimestamp(),
+  }
+  const nextProfile: UserProfile = { ...currentProfile }
+
+  if (input.full_name !== undefined) {
+    const val = input.full_name?.trim() || null
+    if (val && val.length > 100) {
+      throw new Error('お名前は100文字以内で入力してください。')
+    }
+    patch.full_name = val
+    nextProfile.full_name = val
   }
 
-  const nextProfile: UserProfile = {
-    email: currentProfile.email,
-    full_name: input.full_name?.trim() || null,
-    username: input.username?.trim() || null,
-    website: input.website?.trim() || null,
-    household_id: trimmedHouseholdId,
-    primary_comparison_metric: input.primary_comparison_metric ?? currentProfile.primary_comparison_metric,
+  if (input.username !== undefined) {
+    const val = input.username?.trim() || null
+    if (val && val.length > 50) {
+      throw new Error('ユーザー名は50文字以内で入力してください。')
+    }
+    patch.username = val
+    nextProfile.username = val
+  }
+
+  if (input.website !== undefined) {
+    const val = input.website?.trim() || null
+    if (val && val.length > 300) {
+      throw new Error('WebサイトURLは300文字以内で入力してください。')
+    }
+    patch.website = val
+    nextProfile.website = val
+  }
+
+  let householdChanged = false
+  if (input.household_id !== undefined) {
+    const trimmedHouseholdId = input.household_id.trim()
+    if (!trimmedHouseholdId) {
+      throw new Error('招待コード（共有グループID）を入力してください。')
+    }
+    if (!DOC_ID_REGEX.test(trimmedHouseholdId)) {
+      throw new Error('招待コード（共有グループID）の形式が正しくありません。')
+    }
+    householdChanged = trimmedHouseholdId !== currentProfile.household_id
+    patch.household_id = trimmedHouseholdId
+    nextProfile.household_id = trimmedHouseholdId
+  }
+
+  if (input.primary_comparison_metric !== undefined) {
+    if (!isComparisonMetric(input.primary_comparison_metric)) {
+      throw new Error('比較指標の指定が正しくありません。')
+    }
+    patch.primary_comparison_metric = input.primary_comparison_metric
+    nextProfile.primary_comparison_metric = input.primary_comparison_metric
   }
 
   const userRef = doc(db, 'users', uid)
   try {
-    await updateDoc(userRef, {
-      full_name: nextProfile.full_name,
-      username: nextProfile.username,
-      website: nextProfile.website,
-      household_id: nextProfile.household_id,
-      primary_comparison_metric: nextProfile.primary_comparison_metric,
-      updated_at: serverTimestamp(),
-    })
+    await updateDoc(userRef, patch)
   } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code: unknown }).code)
-        : ''
-    if (code === 'permission-denied' && trimmedHouseholdId !== currentProfile.household_id) {
-      throw new Error('指定された招待コード（共有グループID）が見つかりません。コードを確認してください。')
+    const code = getFirebaseErrorCode(error)
+    if (code === 'permission-denied') {
+      if (householdChanged) {
+        throw new Error('指定された招待コード（共有グループID）が見つかりません。コードを確認してください。')
+      }
+      throw new Error('プロフィールの更新権限がないか、入力内容が制限を超えています。')
     }
     throw error
   }

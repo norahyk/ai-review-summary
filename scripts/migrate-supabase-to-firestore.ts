@@ -19,6 +19,7 @@
  */
 
 import { readFile, writeFile } from 'node:fs/promises'
+import { FIRESTORE_BATCH_LIMIT } from '../lib/firebase/firestore-data'
 import {
   buildFirestoreMigrationPlan,
   type SupabaseExportPayload,
@@ -26,7 +27,6 @@ import {
 
 const TABLES = ['households', 'items', 'brands', 'stores', 'purchase_records'] as const
 const PAGE_SIZE = 1000
-const BATCH_SIZE = 450
 
 function parseArgs(argv: string[]) {
   let dryRun = false
@@ -37,10 +37,20 @@ function parseArgs(argv: string[]) {
     const arg = argv[i]
     if (arg === '--dry-run') {
       dryRun = true
-    } else if (arg === '--input' && argv[i + 1]) {
-      inputPath = argv[++i]
-    } else if (arg === '--export' && argv[i + 1]) {
-      exportPath = argv[++i]
+    } else if (arg === '--input') {
+      const value = argv[++i]
+      if (!value || value.startsWith('--')) {
+        throw new Error('--input にはファイルパスを指定してください。')
+      }
+      inputPath = value
+    } else if (arg === '--export') {
+      const value = argv[++i]
+      if (!value || value.startsWith('--')) {
+        throw new Error('--export には出力ファイルパスを指定してください。')
+      }
+      exportPath = value
+    } else {
+      throw new Error(`不明なオプションです: ${arg}（使用可能: --dry-run, --input <path>, --export <path>）`)
     }
   }
 
@@ -56,7 +66,7 @@ async function fetchAllRowsFromSupabase<T>(
   let offset = 0
 
   while (true) {
-    const endpoint = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/${table}?select=*`
+    const endpoint = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/${table}?select=*&order=id.asc`
     const response = await fetch(endpoint, {
       headers: {
         apikey: serviceRoleKey,
@@ -65,6 +75,11 @@ async function fetchAllRowsFromSupabase<T>(
         'Range-Unit': 'items',
       },
     })
+
+    // PostgREST returns 416 when offset equals exact row count (e.g., exact multiple of PAGE_SIZE)
+    if (response.status === 416) {
+      break
+    }
 
     if (!response.ok) {
       const body = await response.text()
@@ -140,9 +155,9 @@ async function commitToFirestore(
   const db = getFirestore()
   let committed = 0
 
-  for (let i = 0; i < writes.length; i += BATCH_SIZE) {
+  for (let i = 0; i < writes.length; i += FIRESTORE_BATCH_LIMIT) {
     const batch = db.batch()
-    const slice = writes.slice(i, i + BATCH_SIZE)
+    const slice = writes.slice(i, i + FIRESTORE_BATCH_LIMIT)
     for (const op of slice) {
       const normalizedData: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(op.data)) {

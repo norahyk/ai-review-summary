@@ -35,8 +35,7 @@ yarn-error.log*
 !.env.example
 
 # firebase & migration secrets
-*.service-account.json
-service-account*.json
+*service-account*.json
 supabase-export.json
 firebase-debug.log*
 firestore-debug.log*

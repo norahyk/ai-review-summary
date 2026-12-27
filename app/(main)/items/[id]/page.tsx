@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { CheckCircle2, AlertCircle, Store, Calendar, TrendingDown, ArrowRight, Loader2, ChevronLeft } from 'lucide-react'
 import { useMasterDataContext } from '@/app/providers/master-data-provider'
 import { useAuth } from '@/app/providers/auth-provider'
-import type { Brand, PackageType } from '@/lib/firebase/firestore-data'
+import type { Brand, PackageTypeValue } from '@/lib/firebase/firestore-data'
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -25,8 +25,9 @@ export default function ItemComparePage() {
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false)
   const [isAddBrandModalOpen, setIsAddBrandModalOpen] = useState(false)
   const [newBrandName, setNewBrandName] = useState('')
-  const [newBrandPackageType, setNewBrandPackageType] = useState<string>('none')
+  const [newBrandPackageType, setNewBrandPackageType] = useState<'none' | PackageTypeValue>('none')
   const [isAddingBrand, setIsAddingBrand] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const [selectedBrand, setSelectedBrand] = useState<string>('')
   const [brandSearch, setBrandSearch] = useState<string>('')
@@ -45,6 +46,9 @@ export default function ItemComparePage() {
 
     const numPrice = parseFloat(price)
     const numAmount = parseFloat(amount)
+    if (!Number.isFinite(numPrice) || numPrice < 0 || !Number.isFinite(numAmount) || numAmount <= 0) {
+      return
+    }
 
     const unitPrice = numPrice / (numAmount / currentItem.base_unit_value)
 
@@ -91,14 +95,27 @@ export default function ItemComparePage() {
   const handleSaveRecord = async () => {
     if (!result || !selectedBrand || !price || !amount || !recordStore || !recordDate || !householdId) return;
 
-    await addRecord({
+    const numPrice = parseFloat(price)
+    const numAmount = parseFloat(amount)
+    if (!Number.isFinite(numPrice) || numPrice < 0 || !Number.isFinite(numAmount) || numAmount <= 0) {
+      setSaveError('価格と内容量は正しい数値で入力してください。')
+      return
+    }
+
+    setSaveError(null)
+    const saved = await addRecord({
       brand_id: selectedBrand,
       store_id: recordStore,
-      price_without_tax: parseFloat(price),
-      content_amount: parseFloat(amount),
+      price_without_tax: numPrice,
+      content_amount: numAmount,
       unit_price: Number(result.unitPrice.toFixed(1)),
       purchase_date: recordDate,
     })
+
+    if (!saved) {
+      setSaveError('記録の保存に失敗しました。通信状況や入力内容を確認して再度お試しください。')
+      return
+    }
 
     setIsRecordModalOpen(false)
 
@@ -127,7 +144,7 @@ export default function ItemComparePage() {
     const newBrand = await addBrand({
       item_id: selectedItem as string,
       name: newBrandName.trim(),
-      package_type: (newBrandPackageType === 'none' ? null : newBrandPackageType) as PackageType
+      package_type: newBrandPackageType === 'none' ? null : newBrandPackageType
     })
     setIsAddingBrand(false)
     if (newBrand) {
@@ -484,6 +501,10 @@ export default function ItemComparePage() {
                     />
                   </div>
 
+                  {saveError && (
+                    <p className="text-sm text-destructive font-medium">{saveError}</p>
+                  )}
+
                   <Button onClick={handleSaveRecord} className="w-full mt-2 font-bold" size="lg">
                     保存する
                   </Button>
@@ -524,7 +545,7 @@ export default function ItemComparePage() {
             </div>
             <div className="space-y-1.5">
               <label className="text-sm font-medium">パッケージタイプ（任意）</label>
-              <Select value={newBrandPackageType} onValueChange={(val) => setNewBrandPackageType(val ?? 'none')}>
+              <Select value={newBrandPackageType} onValueChange={(val) => setNewBrandPackageType((val ?? 'none') as 'none' | PackageTypeValue)}>
                 <SelectTrigger className="w-full">
                   <SelectValue placeholder="選択してください" />
                 </SelectTrigger>

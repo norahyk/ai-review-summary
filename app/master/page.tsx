@@ -27,12 +27,14 @@ function MasterDataContent() {
   const handleAddItem = async () => {
     const parsedValue = parseFloat(newItemBaseUnitValue)
     if (!newItemName.trim() || !householdId || !newItemBaseUnitLabel.trim() || !Number.isFinite(parsedValue) || parsedValue <= 0) return
-    await addItem({
+    const created = await addItem({
       name: newItemName.trim(),
       base_unit_label: newItemBaseUnitLabel.trim(),
       base_unit_value: parsedValue,
     })
-    setNewItemName('')
+    if (created) {
+      setNewItemName('')
+    }
   }
 
   const handleDeleteItem = async (id: string) => {
@@ -43,8 +45,10 @@ function MasterDataContent() {
 
   const handleAddStore = async () => {
     if (!newStoreName.trim() || !householdId) return
-    await addStore({ name: newStoreName.trim() })
-    setNewStoreName('')
+    const created = await addStore({ name: newStoreName.trim() })
+    if (created) {
+      setNewStoreName('')
+    }
   }
 
   const handleDeleteStore = async (id: string) => {
@@ -55,8 +59,10 @@ function MasterDataContent() {
 
   const handleAddBrand = async () => {
     if (!newBrandName.trim() || !selectedItemIdForBrand) return
-    await addBrand({ name: newBrandName.trim(), item_id: selectedItemIdForBrand })
-    setNewBrandName('')
+    const created = await addBrand({ name: newBrandName.trim(), item_id: selectedItemIdForBrand })
+    if (created) {
+      setNewBrandName('')
+    }
   }
 
   const handleDeleteBrand = async (id: string) => {

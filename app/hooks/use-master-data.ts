@@ -53,6 +53,10 @@ export function useMasterData() {
       .catch((error) => {
         if (cancelled) return
         console.error('Error fetching master data:', error)
+        setItems([])
+        setBrands([])
+        setStores([])
+        setRecords([])
         setLoadedHouseholdId(householdId)
       })
 
@@ -71,119 +75,116 @@ export function useMasterData() {
   const activeStores = householdId ? stores : []
   const activeRecords = householdId ? records : []
 
-  const addRecord = useCallback(
-    async (record: NewPurchaseRecordInput) => {
+  const runHouseholdOp = useCallback(
+    async <T,>(label: string, fn: (db: ReturnType<typeof getFirebaseDb>, hid: string) => Promise<T>): Promise<T | null> => {
       if (!householdId) return null
       try {
-        const db = getFirebaseDb()
-        const created = await createHouseholdRecord(db, householdId, record)
+        return await fn(getFirebaseDb(), householdId)
+      } catch (error) {
+        console.error(`Error ${label}:`, error)
+        return null
+      }
+    },
+    [householdId]
+  )
+
+  const addRecord = useCallback(
+    async (record: NewPurchaseRecordInput) => {
+      const created = await runHouseholdOp('adding record', (db, hid) =>
+        createHouseholdRecord(db, hid, record)
+      )
+      if (created) {
         setRecords((prev) =>
           [created, ...prev].sort(
             (a, b) => new Date(b.purchase_date).getTime() - new Date(a.purchase_date).getTime()
           )
         )
-        return created
-      } catch (error) {
-        console.error('Error adding record:', error)
-        return null
       }
+      return created
     },
-    [householdId]
+    [runHouseholdOp]
   )
 
   const addBrand = useCallback(
     async (brand: NewBrandInput) => {
-      if (!householdId) return null
-      try {
-        const db = getFirebaseDb()
-        const created = await createHouseholdBrand(db, householdId, brand)
+      const created = await runHouseholdOp('adding brand', (db, hid) =>
+        createHouseholdBrand(db, hid, brand)
+      )
+      if (created) {
         setBrands((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
-        return created
-      } catch (error) {
-        console.error('Error adding brand:', error)
-        return null
       }
+      return created
     },
-    [householdId]
+    [runHouseholdOp]
   )
 
   const deleteBrand = useCallback(
     async (brandId: string) => {
-      if (!householdId) return
-      try {
-        const db = getFirebaseDb()
-        await deleteHouseholdBrandCascade(db, householdId, brandId)
+      const result = await runHouseholdOp('deleting brand', async (db, hid) => {
+        await deleteHouseholdBrandCascade(db, hid, brandId)
+        return true
+      })
+      if (result) {
         setBrands((prev) => prev.filter((b) => b.id !== brandId))
         setRecords((prev) => prev.filter((r) => r.brand_id !== brandId))
-      } catch (error) {
-        console.error('Error deleting brand:', error)
       }
     },
-    [householdId]
+    [runHouseholdOp]
   )
 
   const addItem = useCallback(
     async (item: NewItemInput) => {
-      if (!householdId) return null
-      try {
-        const db = getFirebaseDb()
-        const created = await createHouseholdItem(db, householdId, item)
+      const created = await runHouseholdOp('adding item', (db, hid) =>
+        createHouseholdItem(db, hid, item)
+      )
+      if (created) {
         setItems((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
-        return created
-      } catch (error) {
-        console.error('Error adding item:', error)
-        return null
       }
+      return created
     },
-    [householdId]
+    [runHouseholdOp]
   )
 
   const deleteItem = useCallback(
     async (itemId: string) => {
-      if (!householdId) return
-      try {
-        const db = getFirebaseDb()
-        await deleteHouseholdItemCascade(db, householdId, itemId)
-        const removedBrandIds = new Set(brands.filter((b) => b.item_id === itemId).map((b) => b.id))
+      const deletedBrandIds = await runHouseholdOp('deleting item', (db, hid) =>
+        deleteHouseholdItemCascade(db, hid, itemId)
+      )
+      if (deletedBrandIds) {
+        const removedBrandIds = new Set(deletedBrandIds)
         setItems((prev) => prev.filter((i) => i.id !== itemId))
         setBrands((prev) => prev.filter((b) => b.item_id !== itemId))
         setRecords((prev) => prev.filter((r) => !removedBrandIds.has(r.brand_id)))
-      } catch (error) {
-        console.error('Error deleting item:', error)
       }
     },
-    [householdId, brands]
+    [runHouseholdOp]
   )
 
   const addStore = useCallback(
     async (store: NewStoreInput) => {
-      if (!householdId) return null
-      try {
-        const db = getFirebaseDb()
-        const created = await createHouseholdStore(db, householdId, store)
+      const created = await runHouseholdOp('adding store', (db, hid) =>
+        createHouseholdStore(db, hid, store)
+      )
+      if (created) {
         setStores((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
-        return created
-      } catch (error) {
-        console.error('Error adding store:', error)
-        return null
       }
+      return created
     },
-    [householdId]
+    [runHouseholdOp]
   )
 
   const deleteStore = useCallback(
     async (storeId: string) => {
-      if (!householdId) return
-      try {
-        const db = getFirebaseDb()
-        await deleteHouseholdStoreCascade(db, householdId, storeId)
+      const result = await runHouseholdOp('deleting store', async (db, hid) => {
+        await deleteHouseholdStoreCascade(db, hid, storeId)
+        return true
+      })
+      if (result) {
         setStores((prev) => prev.filter((s) => s.id !== storeId))
         setRecords((prev) => prev.filter((r) => r.store_id !== storeId))
-      } catch (error) {
-        console.error('Error deleting store:', error)
       }
     },
-    [householdId]
+    [runHouseholdOp]
   )
 
   return {

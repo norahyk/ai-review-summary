@@ -12,7 +12,13 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 
-export type PackageType = 'bottle' | 'refill' | 'box' | null
+export const PACKAGE_TYPES = ['bottle', 'refill', 'box'] as const
+export type PackageTypeValue = (typeof PACKAGE_TYPES)[number]
+export type PackageType = PackageTypeValue | null
+
+export function isPackageTypeValue(value: unknown): value is PackageTypeValue {
+  return typeof value === 'string' && (PACKAGE_TYPES as readonly string[]).includes(value)
+}
 
 export type Item = {
   id: string
@@ -50,7 +56,7 @@ export type NewBrandInput = Omit<Brand, 'id'>
 export type NewStoreInput = Omit<StoreDef, 'id'>
 export type NewPurchaseRecordInput = Omit<PurchaseRecord, 'id'>
 
-const FIRESTORE_BATCH_LIMIT = 450
+export const FIRESTORE_BATCH_LIMIT = 450
 
 async function deleteReferencesInBatches(db: Firestore, refs: DocumentReference[]): Promise<void> {
   for (let i = 0; i < refs.length; i += FIRESTORE_BATCH_LIMIT) {
@@ -92,7 +98,7 @@ export async function fetchHouseholdMasterData(db: Firestore, householdId: strin
       id: d.id,
       item_id: String(data.item_id ?? ''),
       name: String(data.name ?? ''),
-      package_type: (data.package_type ?? null) as PackageType,
+      package_type: isPackageTypeValue(data.package_type) ? data.package_type : null,
     }
   })
 
@@ -140,20 +146,26 @@ export async function deleteHouseholdItemCascade(
   db: Firestore,
   householdId: string,
   itemId: string
-): Promise<void> {
+): Promise<string[]> {
   const brandsRef = collection(db, 'households', householdId, 'brands')
   const recordsRef = collection(db, 'households', householdId, 'purchase_records')
 
   const brandsSnap = await getDocs(query(brandsRef, where('item_id', '==', itemId)))
-  const refsToDelete: DocumentReference[] = [doc(db, 'households', householdId, 'items', itemId)]
+  const recordSnaps = await Promise.all(
+    brandsSnap.docs.map((brandDoc) =>
+      getDocs(query(recordsRef, where('brand_id', '==', brandDoc.id)))
+    )
+  )
 
-  for (const brandDoc of brandsSnap.docs) {
-    refsToDelete.push(brandDoc.ref)
-    const recordsSnap = await getDocs(query(recordsRef, where('brand_id', '==', brandDoc.id)))
-    recordsSnap.docs.forEach((r) => refsToDelete.push(r.ref))
-  }
+  // Delete children before parents (records -> brands -> item) so partial batch failure never leaves orphans
+  const refsToDelete: DocumentReference[] = [
+    ...recordSnaps.flatMap((snap) => snap.docs.map((r) => r.ref)),
+    ...brandsSnap.docs.map((b) => b.ref),
+    doc(db, 'households', householdId, 'items', itemId),
+  ]
 
   await deleteReferencesInBatches(db, refsToDelete)
+  return brandsSnap.docs.map((b) => b.id)
 }
 
 export async function createHouseholdBrand(
@@ -178,8 +190,8 @@ export async function deleteHouseholdBrandCascade(
   const recordsRef = collection(db, 'households', householdId, 'purchase_records')
   const recordsSnap = await getDocs(query(recordsRef, where('brand_id', '==', brandId)))
   const refsToDelete: DocumentReference[] = [
-    doc(db, 'households', householdId, 'brands', brandId),
     ...recordsSnap.docs.map((r) => r.ref),
+    doc(db, 'households', householdId, 'brands', brandId),
   ]
   await deleteReferencesInBatches(db, refsToDelete)
 }
@@ -204,8 +216,8 @@ export async function deleteHouseholdStoreCascade(
   const recordsRef = collection(db, 'households', householdId, 'purchase_records')
   const recordsSnap = await getDocs(query(recordsRef, where('store_id', '==', storeId)))
   const refsToDelete: DocumentReference[] = [
-    doc(db, 'households', householdId, 'stores', storeId),
     ...recordsSnap.docs.map((r) => r.ref),
+    doc(db, 'households', householdId, 'stores', storeId),
   ]
   await deleteReferencesInBatches(db, refsToDelete)
 }

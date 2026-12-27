@@ -86,15 +86,15 @@ describe('buildFirestoreMigrationPlan', () => {
     })
   })
 
-  it('skips orphan brands and invalid purchase records and normalizes unknown package_type', () => {
+  it('skips orphan brands/records, guards empty names, and clamps out-of-range values', () => {
     const payload: SupabaseExportPayload = {
-      households: [{ id: 'hh-1', name: 'Test' }],
+      households: [{ id: 'hh-1', name: '   ' }],
       items: [
         {
           id: 'item-1',
           household_id: 'hh-1',
-          name: 'ラップ',
-          base_unit_label: '10m',
+          name: '  ',
+          base_unit_label: '',
           base_unit_value: 10,
         },
       ],
@@ -114,6 +114,26 @@ describe('buildFirestoreMigrationPlan', () => {
           content_amount: 0,
           unit_price: 0,
         },
+        {
+          id: 'rec-orphan-brand',
+          household_id: 'hh-1',
+          brand_id: 'brand-orphan',
+          store_id: 'store-1',
+          purchase_date: '2026-12-01',
+          price_without_tax: 200,
+          content_amount: 10,
+          unit_price: 20,
+        },
+        {
+          id: 'rec-valid',
+          household_id: 'hh-1',
+          brand_id: 'brand-ok',
+          store_id: 'store-1',
+          purchase_date: '2026-12-02',
+          price_without_tax: 999_999_999,
+          content_amount: 50,
+          unit_price: -5,
+        },
       ],
     }
 
@@ -121,10 +141,15 @@ describe('buildFirestoreMigrationPlan', () => {
 
     expect(plan.summary.brands).toBe(1)
     expect(plan.summary.skippedBrands).toBe(1)
-    expect(plan.summary.purchase_records).toBe(0)
-    expect(plan.summary.skippedRecords).toBe(1)
+    expect(plan.summary.purchase_records).toBe(1)
+    expect(plan.summary.skippedRecords).toBe(2)
 
-    const brandWrite = plan.writes.find((w) => w.path === 'households/hh-1/brands/brand-ok')
-    expect(brandWrite?.data.package_type).toBeNull()
+    const byPath = new Map(plan.writes.map((w) => [w.path, w.data]))
+    expect(byPath.get('households/hh-1')?.name).toBe('My Household')
+    expect(byPath.get('households/hh-1/items/item-1')?.name).toBe('名称未設定')
+    expect(byPath.get('households/hh-1/items/item-1')?.base_unit_label).toBe('1個')
+    expect(byPath.get('households/hh-1/brands/brand-ok')?.package_type).toBeNull()
+    expect(byPath.get('households/hh-1/purchase_records/rec-valid')?.price_without_tax).toBe(100_000_000)
+    expect(byPath.get('households/hh-1/purchase_records/rec-valid')?.unit_price).toBe(0)
   })
 })
