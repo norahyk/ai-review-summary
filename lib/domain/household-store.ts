@@ -3,6 +3,7 @@ import type {
   Brand,
   HouseholdSnapshot,
   Item,
+  ItemPackSettingsPatch,
   NewBrandInput,
   NewItemInput,
   NewPurchaseRecordInput,
@@ -26,6 +27,7 @@ export class PurchaseRecordNotFoundError extends Error {
 export interface HouseholdRepository {
   fetchSnapshot(householdId: string): Promise<HouseholdSnapshot>
   createItem(householdId: string, input: NewItemInput): Promise<Item>
+  updateItem(householdId: string, itemId: string, patch: ItemPackSettingsPatch): Promise<Item>
   deleteItemCascade(householdId: string, itemId: string): Promise<void>
   createBrand(householdId: string, input: NewBrandInput): Promise<Brand>
   deleteBrandCascade(householdId: string, brandId: string): Promise<void>
@@ -66,6 +68,7 @@ export interface HouseholdStore {
   syncAuth(authLoading: boolean, householdId: string | null): Promise<void>
   refetch(): Promise<void>
   addItem(input: NewItemInput): Promise<HouseholdCreateResult<Item>>
+  updateItem(itemId: string, patch: ItemPackSettingsPatch): Promise<HouseholdCreateResult<Item>>
   deleteItem(itemId: string): Promise<HouseholdDeleteResult>
   addBrand(input: NewBrandInput): Promise<HouseholdCreateResult<Brand>>
   deleteBrand(brandId: string): Promise<HouseholdDeleteResult>
@@ -107,12 +110,24 @@ function extractErrorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
+function normalizePackUnitLabel(label: string | null | undefined): string | null {
+  const trimmed = label?.trim()
+  return trimmed ? trimmed : null
+}
+
 // --- Pure immutable snapshot transitions ---
 
 function applyAddItem(snapshot: HouseholdSnapshot, item: Item): HouseholdSnapshot {
   return {
     ...snapshot,
     items: [...snapshot.items, item].sort(compareNameAsc),
+  }
+}
+
+function applyUpdateItem(snapshot: HouseholdSnapshot, updated: Item): HouseholdSnapshot {
+  return {
+    ...snapshot,
+    items: snapshot.items.map((item) => (item.id === updated.id ? updated : item)),
   }
 }
 
@@ -387,6 +402,14 @@ export function createHouseholdStore(
       )
     },
 
+    updateItem(itemId: string, patch: ItemPackSettingsPatch) {
+      return runCreate(
+        'カテゴリの更新に失敗しました。通信状況を確認して再度お試しください。',
+        (hid) => repository.updateItem(hid, itemId, patch),
+        applyUpdateItem
+      )
+    },
+
     deleteItem(itemId: string) {
       return runDelete(
         'カテゴリの削除に失敗しました。通信状況を確認して再度お試しください。',
@@ -531,9 +554,29 @@ export function createInMemoryHouseholdRepository(
         location: input.location ?? null,
         base_unit_label: input.base_unit_label.trim(),
         base_unit_value: Number(input.base_unit_value),
+        pack_input_enabled: input.pack_input_enabled === true,
+        pack_unit_label: normalizePackUnitLabel(input.pack_unit_label),
       }
       households.set(householdId, applyAddItem(getOrCreate(householdId), created))
       return { ...created }
+    },
+
+    async updateItem(householdId: string, itemId: string, patch: ItemPackSettingsPatch) {
+      const snapshot = getOrCreate(householdId)
+      const existing = snapshot.items.find((item) => item.id === itemId)
+      if (!existing) {
+        throw new Error('更新対象のカテゴリが見つかりません。')
+      }
+      const updated: Item = {
+        ...existing,
+        ...(patch.location !== undefined
+          ? { location: normalizePackUnitLabel(patch.location) }
+          : {}),
+        pack_input_enabled: patch.pack_input_enabled === true,
+        pack_unit_label: normalizePackUnitLabel(patch.pack_unit_label),
+      }
+      households.set(householdId, applyUpdateItem(snapshot, updated))
+      return { ...updated }
     },
 
     async deleteItemCascade(householdId: string, itemId: string) {
@@ -569,12 +612,19 @@ export function createInMemoryHouseholdRepository(
     },
 
     async createRecord(householdId: string, input: NewPurchaseRecordInput) {
+      const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
       const created: PurchaseRecord = {
         id: `record-${nextId++}`,
         brand_id: input.brand_id,
         store_id: input.store_id,
         price_without_tax: Number(input.price_without_tax),
         content_amount: Number(input.content_amount),
+        ...(hasBreakdown
+          ? {
+              unit_amount: Number(input.unit_amount),
+              pack_count: Math.trunc(Number(input.pack_count)),
+            }
+          : {}),
         unit_price: Number(input.unit_price),
         purchase_date: input.purchase_date,
       }
@@ -591,12 +641,19 @@ export function createInMemoryHouseholdRepository(
       if (!current.records.some((r) => r.id === recordId)) {
         throw new PurchaseRecordNotFoundError()
       }
+      const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
       const updated: PurchaseRecord = {
         id: recordId,
         brand_id: input.brand_id,
         store_id: input.store_id,
         price_without_tax: Number(input.price_without_tax),
         content_amount: Number(input.content_amount),
+        ...(hasBreakdown
+          ? {
+              unit_amount: Number(input.unit_amount),
+              pack_count: Math.trunc(Number(input.pack_count)),
+            }
+          : {}),
         unit_price: Number(input.unit_price),
         purchase_date: input.purchase_date,
       }

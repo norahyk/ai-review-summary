@@ -24,6 +24,16 @@ export function isComparisonMetric(value: unknown): value is ComparisonMetric {
   return typeof value === 'string' && (COMPARISON_METRICS as readonly string[]).includes(value)
 }
 
+export const ITEM_LOCATIONS = [
+  'キッチン',
+  '洗面',
+  'ランドリー',
+  'お風呂',
+  'トイレ',
+  'その他',
+] as const
+export type ItemLocation = (typeof ITEM_LOCATIONS)[number]
+
 export type Item = {
   id: string
   name: string
@@ -31,6 +41,14 @@ export type Item = {
   location?: string | null
   base_unit_label: string
   base_unit_value: number
+  pack_input_enabled?: boolean
+  pack_unit_label?: string | null
+}
+
+export type ItemPackSettingsPatch = {
+  readonly location?: string | null
+  readonly pack_input_enabled: boolean
+  readonly pack_unit_label: string | null
 }
 
 export type Brand = {
@@ -51,6 +69,8 @@ export type PurchaseRecord = {
   store_id: string
   price_without_tax: number
   content_amount: number
+  unit_amount?: number
+  pack_count?: number
   unit_price: number
   purchase_date: string
 }

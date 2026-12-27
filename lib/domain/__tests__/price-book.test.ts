@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import {
   createPriceBook,
+  formatQuantityDisplay,
   isComparisonMetric,
   isPackageTypeValue,
   type Brand,
@@ -785,6 +786,8 @@ describe('PriceBook.buildPurchaseRecord', () => {
         store_id: 'store-cosmos',
         price_without_tax: 198,
         content_amount: 770,
+        unit_amount: 770,
+        pack_count: 1,
         unit_price: 25.7,
         purchase_date: '2026-12-27',
       },
@@ -859,6 +862,144 @@ describe('PriceBook.buildPurchaseRecord', () => {
         purchaseDate: '2026-12-27',
       })
     ).toEqual({ ok: false, reason: 'invalid_unit_price' })
+  })
+
+  it('enforces firestore.rules upper bound of 100_000_000 on price, content amount, and unit price', () => {
+    const book = createPriceBook(makeSnapshot())
+
+    // Boundary values at exactly 100_000_000 succeed
+    expect(
+      book.buildPurchaseRecord({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        storeId: 'store-cosmos',
+        priceWithoutTax: 100_000_000,
+        contentAmount: 100_000_000,
+        purchaseDate: '2026-12-27',
+      })
+    ).toEqual({
+      ok: true,
+      record: {
+        brand_id: 'brand-cucute-refill',
+        store_id: 'store-cosmos',
+        price_without_tax: 100_000_000,
+        content_amount: 100_000_000,
+        unit_amount: 100_000_000,
+        pack_count: 1,
+        unit_price: 100,
+        purchase_date: '2026-12-27',
+      },
+    })
+
+    // price_without_tax > 100_000_000
+    expect(
+      book.evaluatePurchase({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        priceWithoutTax: 100_000_001,
+        contentAmount: 100,
+      })
+    ).toEqual({ ok: false, reason: 'invalid_price' })
+
+    // content_amount > 100_000_000
+    expect(
+      book.evaluatePurchase({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        priceWithoutTax: 100,
+        contentAmount: 100_000_001,
+      })
+    ).toEqual({ ok: false, reason: 'invalid_content_amount' })
+
+    // unit_price > 100_000_000 (price=10_000_000, content=1, baseUnit=100 -> unit_price=1_000_000_000)
+    expect(
+      book.buildPurchaseRecord({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        storeId: 'store-cosmos',
+        priceWithoutTax: 10_000_000,
+        contentAmount: 1,
+        purchaseDate: '2026-12-27',
+      })
+    ).toEqual({ ok: false, reason: 'invalid_unit_price' })
+
+    expect(
+      book.evaluatePurchase({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        priceWithoutTax: 10_000_000,
+        contentAmount: 1,
+      })
+    ).toEqual({ ok: false, reason: 'invalid_unit_price' })
+  })
+
+  it('normalizes pack breakdown fields on buildPurchaseRecord (defaulting packCount to 1)', () => {
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [
+          ...ITEMS,
+          {
+            id: 'cat-tp',
+            name: 'トイレットペーパー（ダブル）',
+            location: 'トイレ',
+            base_unit_label: '100m',
+            base_unit_value: 100,
+            pack_input_enabled: true,
+            pack_unit_label: 'ロール',
+          },
+        ],
+        brands: [
+          ...BRANDS,
+          { id: 'brand-nepia', item_id: 'cat-tp', name: 'ネピア' },
+        ],
+      })
+    )
+
+    const packRes = book.buildPurchaseRecord({
+      itemId: 'cat-tp',
+      brandId: 'brand-nepia',
+      storeId: 'store-cosmos',
+      priceWithoutTax: 450,
+      unitAmount: 37.5,
+      packCount: 8,
+      purchaseDate: '2026-12-27',
+    })
+    expect(packRes).toEqual({
+      ok: true,
+      record: {
+        brand_id: 'brand-nepia',
+        store_id: 'store-cosmos',
+        price_without_tax: 450,
+        content_amount: 300,
+        unit_amount: 37.5,
+        pack_count: 8,
+        unit_price: 150,
+        purchase_date: '2026-12-27',
+      },
+    })
+
+    // Single-unit fallback via contentAmount without unitAmount/packCount
+    const singleRes = book.buildPurchaseRecord({
+      itemId: 'cat-paper',
+      brandId: 'brand-paper-plain',
+      storeId: 'store-tsuruha',
+      priceWithoutTax: 198,
+      contentAmount: 150,
+      purchaseDate: '2026-12-27',
+    })
+    expect(singleRes).toEqual({
+      ok: true,
+      record: {
+        brand_id: 'brand-paper-plain',
+        store_id: 'store-tsuruha',
+        price_without_tax: 198,
+        content_amount: 150,
+        unit_amount: 150,
+        pack_count: 1,
+        unit_price: 132,
+        purchase_date: '2026-12-27',
+      },
+    })
   })
 })
 
@@ -1209,5 +1350,490 @@ describe('PriceBook.evaluatePurchaseRecordEdit', () => {
         unit_price: 40,
       },
     })
+  })
+
+  it('preserves pack breakdown when content_amount is unchanged and clears it when content_amount changes', () => {
+    const tpItem: Item = {
+      id: 'cat-tp',
+      name: 'トイレットペーパー（ダブル）',
+      location: 'トイレ',
+      base_unit_label: '100m',
+      base_unit_value: 100,
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    }
+    const tpBrands: Brand[] = [
+      { id: 'brand-nepia', item_id: 'cat-tp', name: 'ネピア' },
+      { id: 'brand-elleair', item_id: 'cat-tp', name: 'エリエール' },
+    ]
+    const packRecord: PurchaseRecord = {
+      id: 'rec-tp-pack',
+      brand_id: 'brand-nepia',
+      store_id: 'store-cosmos',
+      price_without_tax: 300,
+      content_amount: 300,
+      unit_amount: 25,
+      pack_count: 12,
+      unit_price: 100,
+      purchase_date: '2026-12-10',
+    }
+
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [tpItem, ...ITEMS],
+        brands: [...tpBrands, ...BRANDS],
+        records: [packRecord],
+      })
+    )
+    const ws = book.getPurchaseRecordEditWorkspace('rec-tp-pack')!
+
+    // Editing price, store, date, and brand while leaving content_amount unchanged preserves unit_amount & pack_count
+    const preserveRes = book.evaluatePurchaseRecordEdit('rec-tp-pack', {
+      brandId: 'brand-elleair',
+      storeId: 'store-tsuruha',
+      purchaseDate: '2026-12-12',
+      priceWithoutTax: '270',
+      contentAmount: '300.0',
+    })!
+    expect(preserveRes).toEqual({
+      hasChanges: true,
+      previewUnitPrice: 90,
+      canSave: true,
+      validationError: null,
+      patch: {
+        brand_id: 'brand-elleair',
+        store_id: 'store-tsuruha',
+        purchase_date: '2026-12-12',
+        price_without_tax: 270,
+        content_amount: 300,
+        unit_amount: 25,
+        pack_count: 12,
+        unit_price: 90,
+      },
+    })
+
+    // Editing content_amount omits unit_amount & pack_count so Firestore breakdown invariant stays valid
+    const clearRes = book.evaluatePurchaseRecordEdit('rec-tp-pack', {
+      ...ws.initialDraft,
+      contentAmount: '400',
+    })!
+    expect(clearRes).toEqual({
+      hasChanges: true,
+      previewUnitPrice: 75,
+      canSave: true,
+      validationError: null,
+      patch: {
+        brand_id: 'brand-nepia',
+        store_id: 'store-cosmos',
+        purchase_date: '2026-12-10',
+        price_without_tax: 300,
+        content_amount: 400,
+        unit_price: 75,
+      },
+    })
+    expect('unit_amount' in clearRes.patch!).toBe(false)
+    expect('pack_count' in clearRes.patch!).toBe(false)
+  })
+})
+
+describe('pack quantity breakdown & backward compatibility', () => {
+  const tpItem: Item = {
+    id: 'cat-tp',
+    name: 'トイレットペーパー（ダブル）',
+    location: 'トイレ',
+    base_unit_label: '100m',
+    base_unit_value: 100,
+    pack_input_enabled: true,
+    pack_unit_label: 'ロール',
+  }
+
+  const tpBrand: Brand = {
+    id: 'brand-nepia',
+    item_id: 'cat-tp',
+    name: 'ネピア',
+  }
+
+  const paperNoLabelItem: Item = {
+    id: 'cat-kp-nolabel',
+    name: 'キッチンペーパー（箱）',
+    location: 'キッチン',
+    base_unit_label: '100カット',
+    base_unit_value: 100,
+    pack_input_enabled: true,
+    pack_unit_label: null,
+  }
+
+  const paperNoLabelBrand: Brand = {
+    id: 'brand-kp',
+    item_id: 'cat-kp-nolabel',
+    name: 'スコッティ',
+  }
+
+  it('exposes packInputEnabled and packUnitLabel on CategorySummary with safe defaults', () => {
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [tpItem, paperNoLabelItem, ...ITEMS],
+        brands: [tpBrand, paperNoLabelBrand, ...BRANDS],
+      })
+    )
+    const groups = book.listCategoryGroups()
+    const allCats = groups.flatMap((g) => g.categories)
+    expect(allCats.find((c) => c.id === 'cat-tp')).toMatchObject({
+      packInputEnabled: true,
+      packUnitLabel: 'ロール',
+    })
+    expect(allCats.find((c) => c.id === 'cat-kp-nolabel')).toMatchObject({
+      packInputEnabled: true,
+      packUnitLabel: null,
+    })
+    expect(allCats.find((c) => c.id === 'cat-detergent')).toMatchObject({
+      packInputEnabled: false,
+      packUnitLabel: null,
+    })
+  })
+
+  it('formats single-unit, labeled pack, unlabeled pack, and decimal quantities cleanly', () => {
+    expect(
+      formatQuantityDisplay({
+        unitAmount: 150,
+        packCount: 1,
+        contentAmount: 150,
+        unitSuffix: 'カット',
+        packUnitLabel: 'ロール',
+      })
+    ).toBe('150カット')
+
+    expect(
+      formatQuantityDisplay({
+        unitAmount: 25,
+        packCount: 12,
+        contentAmount: 300,
+        unitSuffix: 'm',
+        packUnitLabel: 'ロール',
+      })
+    ).toBe('25m × 12ロール（計300m）')
+
+    expect(
+      formatQuantityDisplay({
+        unitAmount: 50,
+        packCount: 4,
+        contentAmount: 200,
+        unitSuffix: 'カット',
+        packUnitLabel: null,
+      })
+    ).toBe('50カット × 4（計200カット）')
+
+    expect(
+      formatQuantityDisplay({
+        unitAmount: 37.5,
+        packCount: 8,
+        contentAmount: 300.00000000004,
+        unitSuffix: 'm',
+        packUnitLabel: 'ロール',
+      })
+    ).toBe('37.5m × 8ロール（計300m）')
+  })
+
+  it('calculates unit prices and verdicts for pack inputs including decimals and omitted packCount', () => {
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [tpItem, paperNoLabelItem, ...ITEMS],
+        brands: [tpBrand, paperNoLabelBrand, ...BRANDS],
+        records: [
+          {
+            id: 'r-legacy-tp',
+            brand_id: 'brand-nepia',
+            store_id: 'store-cosmos',
+            price_without_tax: 300,
+            content_amount: 300,
+            unit_price: 100,
+            purchase_date: '2026-12-01',
+          },
+        ],
+      })
+    )
+
+    // 25m × 12 = 300m, ¥300 -> ¥100/100m (same as legacy 300m ¥300)
+    const sameRes = book.evaluatePurchase({
+      itemId: 'cat-tp',
+      brandId: 'brand-nepia',
+      priceWithoutTax: 300,
+      unitAmount: 25,
+      packCount: 12,
+      metric: 'LATEST',
+    })
+    expect(sameRes.ok).toBe(true)
+    if (sameRes.ok && sameRes.verdict.status !== 'first_record') {
+      expect(sameRes.verdict.status).toBe('same')
+      expect(sameRes.verdict.totalContentAmount).toBe(300)
+      expect(sameRes.verdict.unitAmount).toBe(25)
+      expect(sameRes.verdict.packCount).toBe(12)
+      expect(sameRes.verdict.currentUnitPrice).toBeCloseTo(100, 5)
+    }
+
+    // 50m × 6 = 300m, ¥270 -> ¥90/100m (cheaper by ¥30 total)
+    const cheaperRes = book.evaluatePurchase({
+      itemId: 'cat-tp',
+      brandId: 'brand-nepia',
+      priceWithoutTax: 270,
+      unitAmount: 50,
+      packCount: 6,
+      metric: 'LATEST',
+    })
+    expect(cheaperRes.ok).toBe(true)
+    if (cheaperRes.ok && cheaperRes.verdict.status !== 'first_record') {
+      expect(cheaperRes.verdict.status).toBe('cheaper')
+      expect(cheaperRes.verdict.totalContentAmount).toBe(300)
+      expect(cheaperRes.verdict.totalDiff).toBeCloseTo(30, 5)
+    }
+
+    // 37.5m × 8 = 300m (decimal unitAmount), ¥360 -> ¥120/100m (more expensive)
+    const decimalRes = book.evaluatePurchase({
+      itemId: 'cat-tp',
+      brandId: 'brand-nepia',
+      priceWithoutTax: 360,
+      unitAmount: 37.5,
+      packCount: 8,
+      metric: 'LATEST',
+    })
+    expect(decimalRes.ok).toBe(true)
+    if (decimalRes.ok && decimalRes.verdict.status !== 'first_record') {
+      expect(decimalRes.verdict.status).toBe('more_expensive')
+      expect(decimalRes.verdict.totalContentAmount).toBe(300)
+      expect(decimalRes.verdict.currentUnitPrice).toBeCloseTo(120, 5)
+    }
+
+    // 50カット × 4 = 200カット, ¥200 -> ¥100/100カット
+    const kpPackRes = book.evaluatePurchase({
+      itemId: 'cat-kp-nolabel',
+      brandId: 'brand-kp',
+      priceWithoutTax: 200,
+      unitAmount: 50,
+      packCount: 4,
+    })
+    expect(kpPackRes.ok).toBe(true)
+    if (kpPackRes.ok) {
+      expect(kpPackRes.verdict.status).toBe('first_record')
+      expect(kpPackRes.verdict.totalContentAmount).toBe(200)
+      expect(kpPackRes.verdict.unitAmount).toBe(50)
+      expect(kpPackRes.verdict.packCount).toBe(4)
+      expect(kpPackRes.verdict.roundedUnitPrice).toBe(100)
+    }
+
+    // Omitted packCount defaults to 1
+    const kpSingleRes = book.evaluatePurchase({
+      itemId: 'cat-kp-nolabel',
+      brandId: 'brand-kp',
+      priceWithoutTax: 150,
+      unitAmount: 150,
+    })
+    expect(kpSingleRes.ok).toBe(true)
+    if (kpSingleRes.ok) {
+      expect(kpSingleRes.verdict.totalContentAmount).toBe(150)
+      expect(kpSingleRes.verdict.packCount).toBe(1)
+      expect(kpSingleRes.verdict.roundedUnitPrice).toBe(100)
+    }
+  })
+
+  it('rejects invalid unitAmount and packCount boundary values', () => {
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [tpItem, ...ITEMS],
+        brands: [tpBrand, ...BRANDS],
+      })
+    )
+
+    for (const badAmount of [0, -10, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(
+        book.evaluatePurchase({
+          itemId: 'cat-tp',
+          brandId: 'brand-nepia',
+          priceWithoutTax: 300,
+          unitAmount: badAmount,
+          packCount: 12,
+        })
+      ).toEqual({ ok: false, reason: 'invalid_content_amount' })
+    }
+
+    for (const badPack of [0, -2, 1.5, 10001, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(
+        book.evaluatePurchase({
+          itemId: 'cat-tp',
+          brandId: 'brand-nepia',
+          priceWithoutTax: 300,
+          unitAmount: 25,
+          packCount: badPack,
+        })
+      ).toEqual({ ok: false, reason: 'invalid_pack_count' })
+    }
+  })
+
+  it('normalizes partial pack breakdown (valid unit_amount without pack_count) to single-unit fallback', () => {
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [tpItem, ...ITEMS],
+        brands: [tpBrand, ...BRANDS],
+        records: [
+          {
+            id: 'r-partial',
+            brand_id: 'brand-nepia',
+            store_id: 'store-cosmos',
+            price_without_tax: 300,
+            content_amount: 300,
+            unit_amount: 25,
+            unit_price: 100,
+            purchase_date: '2026-12-20',
+          },
+        ],
+      })
+    )
+
+    const history = book.listPurchaseHistory()
+    expect(history[0]).toMatchObject({
+      id: 'r-partial',
+      unitAmount: 300,
+      packCount: 1,
+      contentAmount: 300,
+      formattedQuantity: '300m',
+    })
+  })
+
+  it('mixes legacy and pack records seamlessly in LATEST, AVG3, MIN1Y, history, and benchmarks', () => {
+    const now = new Date(2026, 11, 27, 12, 0, 0)
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [tpItem, ...ITEMS],
+        brands: [tpBrand, ...BRANDS],
+        records: [
+          {
+            id: 'r-pack-new',
+            brand_id: 'brand-nepia',
+            store_id: 'store-cosmos',
+            price_without_tax: 360,
+            content_amount: 300,
+            unit_amount: 25,
+            pack_count: 12,
+            unit_price: 120,
+            purchase_date: '2026-12-20',
+          },
+          {
+            id: 'r-legacy-mid',
+            brand_id: 'brand-nepia',
+            store_id: 'store-tsuruha',
+            price_without_tax: 300,
+            content_amount: 300,
+            unit_price: 100,
+            purchase_date: '2026-10-01',
+          },
+          {
+            id: 'r-pack-old',
+            brand_id: 'brand-nepia',
+            store_id: 'store-cosmos',
+            price_without_tax: 240,
+            content_amount: 300,
+            unit_amount: 50,
+            pack_count: 6,
+            unit_price: 80,
+            purchase_date: '2026-08-01',
+          },
+        ],
+      })
+    )
+
+    const ws = book.getCategoryWorkspace('cat-tp', { brandId: 'brand-nepia', now })!
+    expect(ws.benchmarks.latest).toMatchObject({
+      recordId: 'r-pack-new',
+      unitAmount: 25,
+      packCount: 12,
+      contentAmount: 300,
+      formattedQuantity: '25m × 12ロール（計300m）',
+    })
+    expect(ws.benchmarks.avg3).toEqual({
+      unitPrice: (120 + 100 + 80) / 3,
+      sampleCount: 3,
+    })
+    expect(ws.benchmarks.min1y).toMatchObject({
+      recordId: 'r-pack-old',
+      unitAmount: 50,
+      packCount: 6,
+      formattedQuantity: '50m × 6ロール（計300m）',
+      usedAllTimeFallback: false,
+    })
+
+    const history = book.listPurchaseHistory()
+    expect(history[0]).toMatchObject({
+      id: 'r-pack-new',
+      unitAmount: 25,
+      packCount: 12,
+      formattedQuantity: '25m × 12ロール（計300m）',
+    })
+    expect(history[1]).toMatchObject({
+      id: 'r-legacy-mid',
+      unitAmount: 300,
+      packCount: 1,
+      formattedQuantity: '300m',
+    })
+  })
+
+  it('deduplicates suggestedPacks by (unitAmount, packCount) while keeping distinct specs with same total', () => {
+    const book = createPriceBook(
+      makeSnapshot({
+        items: [tpItem, ...ITEMS],
+        brands: [tpBrand, ...BRANDS],
+        records: [
+          {
+            id: 'r1',
+            brand_id: 'brand-nepia',
+            store_id: 'store-cosmos',
+            price_without_tax: 300,
+            content_amount: 300,
+            unit_amount: 25,
+            pack_count: 12,
+            unit_price: 100,
+            purchase_date: '2026-12-20',
+          },
+          {
+            id: 'r2',
+            brand_id: 'brand-nepia',
+            store_id: 'store-cosmos',
+            price_without_tax: 310,
+            content_amount: 300,
+            unit_amount: 50,
+            pack_count: 6,
+            unit_price: 103.3,
+            purchase_date: '2026-12-10',
+          },
+          {
+            id: 'r3-dup',
+            brand_id: 'brand-nepia',
+            store_id: 'store-tsuruha',
+            price_without_tax: 290,
+            content_amount: 300,
+            unit_amount: 25,
+            pack_count: 12,
+            unit_price: 96.7,
+            purchase_date: '2026-12-01',
+          },
+          {
+            id: 'r4-legacy',
+            brand_id: 'brand-nepia',
+            store_id: 'store-tsuruha',
+            price_without_tax: 250,
+            content_amount: 300,
+            unit_price: 83.3,
+            purchase_date: '2026-11-01',
+          },
+        ],
+      })
+    )
+
+    const ws = book.getCategoryWorkspace('cat-tp', { brandId: 'brand-nepia' })!
+    expect(ws.suggestedPacks).toEqual([
+      { key: '25x12', unitAmount: 25, packCount: 12, contentAmount: 300, label: '25m × 12' },
+      { key: '50x6', unitAmount: 50, packCount: 6, contentAmount: 300, label: '50m × 6' },
+      { key: '300x1', unitAmount: 300, packCount: 1, contentAmount: 300, label: '300m' },
+    ])
+    // Backward-compatible suggestedAmounts still deduplicated by contentAmount
+    expect(ws.suggestedAmounts).toEqual([300])
   })
 })

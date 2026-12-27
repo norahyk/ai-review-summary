@@ -10,6 +10,7 @@ import {
   type HouseholdCreateResult,
   type HouseholdDeleteResult,
   type Item,
+  type ItemPackSettingsPatch,
   type NewBrandInput,
   type NewItemInput,
   type NewPurchaseRecordInput,
@@ -30,6 +31,7 @@ export type HouseholdDataContextValue = {
   priceBook: PriceBook
   refetch: () => Promise<void>
   addItem: (input: NewItemInput) => Promise<HouseholdCreateResult<Item>>
+  updateItem: (itemId: string, patch: ItemPackSettingsPatch) => Promise<HouseholdCreateResult<Item>>
   deleteItem: (itemId: string) => Promise<HouseholdDeleteResult>
   addBrand: (input: NewBrandInput) => Promise<HouseholdCreateResult<Brand>>
   deleteBrand: (brandId: string) => Promise<HouseholdDeleteResult>
@@ -74,6 +76,7 @@ export function HouseholdDataProvider({ children }: { children: React.ReactNode 
       priceBook: state.priceBook,
       refetch: store.refetch,
       addItem: store.addItem,
+      updateItem: store.updateItem,
       deleteItem: store.deleteItem,
       addBrand: store.addBrand,
       deleteBrand: store.deleteBrand,

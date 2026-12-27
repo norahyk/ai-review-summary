@@ -654,3 +654,245 @@ describe('HouseholdStore mutations, cascade deletes & PriceBook sync', () => {
     expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(['rec-b-1'])
   })
 })
+
+describe('HouseholdStore pack settings & record breakdown support', () => {
+  it('supports addItem with pack settings, updateItem preserving brands/records and refreshing PriceBook, and addRecord with breakdown', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    // Add category with pack input disabled initially and whitespace label normalized to null
+    const itemRes = await store.addItem({
+      name: 'トイレットペーパー（ダブル）',
+      location: 'トイレ',
+      base_unit_label: '100m',
+      base_unit_value: 100,
+      pack_input_enabled: false,
+      pack_unit_label: '   ',
+    })
+    expect(itemRes.ok).toBe(true)
+    if (!itemRes.ok) return
+    expect(itemRes.data.pack_input_enabled).toBe(false)
+    expect(itemRes.data.pack_unit_label).toBeNull()
+
+    const brandRes = await store.addBrand({
+      item_id: itemRes.data.id,
+      name: 'ネピア',
+      package_type: null,
+    })
+    expect(brandRes.ok).toBe(true)
+    if (!brandRes.ok) return
+
+    const recRes = await store.addRecord({
+      brand_id: brandRes.data.id,
+      store_id: 'store-cosmos',
+      price_without_tax: 300,
+      content_amount: 300,
+      unit_amount: 25,
+      pack_count: 12,
+      unit_price: 100,
+      purchase_date: '2026-12-27',
+    })
+    expect(recRes.ok).toBe(true)
+    if (!recRes.ok) return
+
+    // Before updateItem, formattedQuantity has no pack unit label
+    expect(store.getState().priceBook.listPurchaseHistory()[0]).toMatchObject({
+      id: recRes.data.id,
+      unitAmount: 25,
+      packCount: 12,
+      formattedQuantity: '25m × 12（計300m）',
+    })
+
+    // Update pack settings -> preserves brands/records and immediately updates PriceBook
+    const updateRes = await store.updateItem(itemRes.data.id, {
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+    expect(updateRes.ok).toBe(true)
+    if (!updateRes.ok) return
+    expect(updateRes.data).toMatchObject({
+      id: itemRes.data.id,
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+
+    // Brands and records remain intact
+    expect(store.getState().snapshot.brands.some((b) => b.id === brandRes.data.id)).toBe(true)
+    expect(store.getState().snapshot.records.some((r) => r.id === recRes.data.id)).toBe(true)
+
+    // PriceBook immediately reflects the new pack_input_enabled and pack_unit_label
+    const ws = store.getState().priceBook.getCategoryWorkspace(itemRes.data.id, {
+      brandId: brandRes.data.id,
+    })!
+    expect(ws.category).toMatchObject({
+      packInputEnabled: true,
+      packUnitLabel: 'ロール',
+    })
+    expect(ws.benchmarks.latest?.formattedQuantity).toBe('25m × 12ロール（計300m）')
+    expect(store.getState().priceBook.listPurchaseHistory()[0].formattedQuantity).toBe(
+      '25m × 12ロール（計300m）'
+    )
+  })
+
+  it('loads legacy snapshot records without pack fields cleanly', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    const history = store.getState().priceBook.listPurchaseHistory()
+    expect(history[0]).toMatchObject({
+      id: 'rec-shampoo-1',
+      unitAmount: 480,
+      packCount: 1,
+      formattedQuantity: '480ml',
+    })
+  })
+
+  it('updates category location via updateItem and regroups PriceBook without losing brands or records', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    const itemRes = await store.addItem({
+      name: 'トイレットペーパー',
+      location: null,
+      base_unit_label: '100m',
+      base_unit_value: 100,
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+    expect(itemRes.ok).toBe(true)
+    if (!itemRes.ok) return
+
+    const groupsBefore = store.getState().priceBook.listCategoryGroups()
+    expect(groupsBefore.find((g) => g.location === 'その他')?.categories.some((c) => c.id === itemRes.data.id)).toBe(true)
+
+    const updateRes = await store.updateItem(itemRes.data.id, {
+      location: 'トイレ',
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+    expect(updateRes.ok).toBe(true)
+    if (!updateRes.ok) return
+    expect(updateRes.data.location).toBe('トイレ')
+
+    const groupsAfter = store.getState().priceBook.listCategoryGroups()
+    expect(groupsAfter.find((g) => g.location === 'トイレ')?.categories.some((c) => c.id === itemRes.data.id)).toBe(true)
+    expect(groupsAfter.find((g) => g.location === 'その他')?.categories.some((c) => c.id === itemRes.data.id) ?? false).toBe(false)
+  })
+
+  it('preserves pack breakdown when updateRecord keeps content_amount unchanged and clears breakdown when content_amount changes', async () => {
+    const repo = createInMemoryHouseholdRepository({
+      'hh-a': {
+        ...SEED_HOUSEHOLD_A,
+        items: [
+          ...(SEED_HOUSEHOLD_A.items ?? []),
+          {
+            id: 'item-tp',
+            name: 'トイレットペーパー（ダブル）',
+            location: 'トイレ',
+            base_unit_label: '100m',
+            base_unit_value: 100,
+            pack_input_enabled: true,
+            pack_unit_label: 'ロール',
+          },
+        ],
+        brands: [
+          ...(SEED_HOUSEHOLD_A.brands ?? []),
+          { id: 'brand-nepia', item_id: 'item-tp', name: 'ネピア', package_type: null },
+          { id: 'brand-elleair', item_id: 'item-tp', name: 'エリエール', package_type: null },
+        ],
+        records: [
+          ...(SEED_HOUSEHOLD_A.records ?? []),
+          {
+            id: 'rec-tp-pack',
+            brand_id: 'brand-nepia',
+            store_id: 'store-cosmos',
+            price_without_tax: 300,
+            content_amount: 300,
+            unit_amount: 25,
+            pack_count: 12,
+            unit_price: 100,
+            purchase_date: '2026-12-20',
+          },
+        ],
+      },
+    })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    // 1. Edit price, store, date, brand without changing content_amount -> breakdown is preserved
+    const ws1 = store.getState().priceBook.getPurchaseRecordEditWorkspace('rec-tp-pack')!
+    const eval1 = store.getState().priceBook.evaluatePurchaseRecordEdit('rec-tp-pack', {
+      ...ws1.initialDraft,
+      brandId: 'brand-elleair',
+      storeId: 'store-tsuruha',
+      purchaseDate: '2026-12-25',
+      priceWithoutTax: '270',
+    })!
+    expect(eval1.canSave).toBe(true)
+    const update1 = await store.updateRecord('rec-tp-pack', eval1.patch!)
+    expect(update1).toEqual({
+      ok: true,
+      data: {
+        id: 'rec-tp-pack',
+        brand_id: 'brand-elleair',
+        store_id: 'store-tsuruha',
+        price_without_tax: 270,
+        content_amount: 300,
+        unit_amount: 25,
+        pack_count: 12,
+        unit_price: 90,
+        purchase_date: '2026-12-25',
+      },
+    })
+    expect(repo.getStoredSnapshot('hh-a').records.find((r) => r.id === 'rec-tp-pack')).toEqual(
+      update1.ok ? update1.data : undefined
+    )
+    expect(store.getState().priceBook.listPurchaseHistory()[0]).toMatchObject({
+      id: 'rec-tp-pack',
+      unitAmount: 25,
+      packCount: 12,
+      contentAmount: 300,
+      formattedQuantity: '25m × 12ロール（計300m）',
+      unitPrice: 90,
+    })
+
+    // 2. Edit content_amount -> breakdown is cleared cleanly and formattedQuantity reflects new total
+    const ws2 = store.getState().priceBook.getPurchaseRecordEditWorkspace('rec-tp-pack')!
+    const eval2 = store.getState().priceBook.evaluatePurchaseRecordEdit('rec-tp-pack', {
+      ...ws2.initialDraft,
+      contentAmount: '400',
+    })!
+    expect(eval2.canSave).toBe(true)
+    const update2 = await store.updateRecord('rec-tp-pack', eval2.patch!)
+    expect(update2).toEqual({
+      ok: true,
+      data: {
+        id: 'rec-tp-pack',
+        brand_id: 'brand-elleair',
+        store_id: 'store-tsuruha',
+        price_without_tax: 270,
+        content_amount: 400,
+        unit_price: 67.5,
+        purchase_date: '2026-12-25',
+      },
+    })
+    const storedAfter2 = repo.getStoredSnapshot('hh-a').records.find((r) => r.id === 'rec-tp-pack')!
+    expect('unit_amount' in storedAfter2).toBe(false)
+    expect('pack_count' in storedAfter2).toBe(false)
+    expect(store.getState().priceBook.listPurchaseHistory()[0]).toMatchObject({
+      id: 'rec-tp-pack',
+      unitAmount: 400,
+      packCount: 1,
+      contentAmount: 400,
+      formattedQuantity: '400m',
+      unitPrice: 67.5,
+    })
+    const tpWs = store.getState().priceBook.getCategoryWorkspace('item-tp', {
+      brandId: 'brand-elleair',
+    })!
+    expect(tpWs.benchmarks.latest?.formattedQuantity).toBe('400m')
+  })
+})
