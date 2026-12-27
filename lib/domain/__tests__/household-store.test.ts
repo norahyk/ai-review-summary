@@ -1,0 +1,466 @@
+import { describe, expect, it } from 'bun:test'
+import {
+  createHouseholdStore,
+  createInMemoryHouseholdRepository,
+  type HouseholdRepository,
+  type HouseholdSnapshot,
+} from '../index'
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+const SEED_HOUSEHOLD_A: Partial<HouseholdSnapshot> = {
+  items: [
+    {
+      id: 'item-shampoo',
+      name: 'シャンプー',
+      location: 'お風呂',
+      base_unit_label: '100ml',
+      base_unit_value: 100,
+    },
+    {
+      id: 'item-detergent',
+      name: '食器洗剤',
+      location: 'キッチン',
+      base_unit_label: '100ml',
+      base_unit_value: 100,
+    },
+  ],
+  brands: [
+    {
+      id: 'brand-cucute',
+      item_id: 'item-detergent',
+      name: 'キュキュット',
+      package_type: 'refill',
+    },
+    {
+      id: 'brand-merit',
+      item_id: 'item-shampoo',
+      name: 'メリット',
+      package_type: 'bottle',
+    },
+  ],
+  stores: [
+    { id: 'store-tsuruha', name: 'ツルハ' },
+    { id: 'store-cosmos', name: 'コスモス' },
+  ],
+  records: [
+    {
+      id: 'rec-detergent-1',
+      brand_id: 'brand-cucute',
+      store_id: 'store-cosmos',
+      price_without_tax: 280,
+      content_amount: 700,
+      unit_price: 40,
+      purchase_date: '2026-11-01',
+    },
+    {
+      id: 'rec-shampoo-1',
+      brand_id: 'brand-merit',
+      store_id: 'store-tsuruha',
+      price_without_tax: 500,
+      content_amount: 480,
+      unit_price: 104.2,
+      purchase_date: '2026-12-01',
+    },
+  ],
+}
+
+describe('HouseholdStore lifecycle & error handling', () => {
+  it('stays idle while authLoading or logged out, loads once per householdId, and supports refetch', async () => {
+    const baseRepo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    let fetchCount = 0
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      async fetchSnapshot(hid) {
+        fetchCount += 1
+        return baseRepo.fetchSnapshot(hid)
+      },
+    }
+
+    const store = createHouseholdStore(repo, { initialLoading: true })
+    let notifications = 0
+    const unsubscribe = store.subscribe(() => {
+      notifications += 1
+    })
+
+    // While auth is loading, do not fetch
+    await store.syncAuth(true, null)
+    expect(store.getState().loading).toBe(true)
+    expect(fetchCount).toBe(0)
+
+    // Logged out clears loading without fetching
+    await store.syncAuth(false, null)
+    expect(store.getState().loading).toBe(false)
+    expect(store.getState().householdId).toBeNull()
+    expect(fetchCount).toBe(0)
+
+    // First load for hh-a
+    await store.syncAuth(false, 'hh-a')
+    expect(fetchCount).toBe(1)
+    expect(store.getState().loading).toBe(false)
+    expect(store.getState().error).toBeNull()
+    expect(store.getState().snapshot.items).toHaveLength(2)
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual([
+      'rec-shampoo-1',
+      'rec-detergent-1',
+    ])
+    expect(store.getState().priceBook.listPurchaseHistory().map((h) => h.id)).toEqual([
+      'rec-shampoo-1',
+      'rec-detergent-1',
+    ])
+
+    // Repeated syncAuth with same householdId is idempotent
+    await store.syncAuth(false, 'hh-a')
+    expect(fetchCount).toBe(1)
+
+    // Explicit refetch fetches again
+    await store.refetch()
+    expect(fetchCount).toBe(2)
+    expect(notifications).toBeGreaterThan(0)
+    unsubscribe()
+  })
+
+  it('surfaces load errors explicitly instead of presenting an empty household, and recovers on refetch', async () => {
+    const baseRepo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    let shouldFail = true
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      async fetchSnapshot(hid) {
+        if (shouldFail) {
+          throw new Error('通信エラーにより世帯データの読み込みに失敗しました。')
+        }
+        return baseRepo.fetchSnapshot(hid)
+      },
+    }
+
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    expect(store.getState().loading).toBe(false)
+    expect(store.getState().error).toBe('通信エラーにより世帯データの読み込みに失敗しました。')
+    expect(store.getState().snapshot.items).toEqual([])
+
+    shouldFail = false
+    await store.refetch()
+    expect(store.getState().error).toBeNull()
+    expect(store.getState().snapshot.items).toHaveLength(2)
+  })
+
+  it('ignores stale fetch responses and stale mutations when switching households or signing out', async () => {
+    const deferredFetchA = createDeferred<HouseholdSnapshot>()
+    const deferredCreateA = createDeferred<void>()
+    const baseRepo = createInMemoryHouseholdRepository({
+      'hh-a': SEED_HOUSEHOLD_A,
+      'hh-b': {
+        items: [
+          {
+            id: 'item-b',
+            name: '洗濯洗剤',
+            location: 'ランドリー',
+            base_unit_label: '100g',
+            base_unit_value: 100,
+          },
+        ],
+      },
+    })
+
+    let interceptFetchA = true
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      fetchSnapshot(hid) {
+        if (hid === 'hh-a' && interceptFetchA) {
+          interceptFetchA = false
+          return deferredFetchA.promise
+        }
+        return baseRepo.fetchSnapshot(hid)
+      },
+      async createStore(hid, input) {
+        if (hid === 'hh-a') {
+          await deferredCreateA.promise
+        }
+        return baseRepo.createStore(hid, input)
+      },
+    }
+
+    const store = createHouseholdStore(repo)
+
+    // Start slow fetch for hh-a, then switch to hh-b before it resolves
+    const fetchAPromise = store.syncAuth(false, 'hh-a')
+    await store.syncAuth(false, 'hh-b')
+    expect(store.getState().householdId).toBe('hh-b')
+    expect(store.getState().snapshot.items.map((i) => i.id)).toEqual(['item-b'])
+
+    // Late resolution of hh-a must NOT clobber hh-b
+    deferredFetchA.resolve(await baseRepo.fetchSnapshot('hh-a'))
+    await fetchAPromise
+    expect(store.getState().householdId).toBe('hh-b')
+    expect(store.getState().snapshot.items.map((i) => i.id)).toEqual(['item-b'])
+
+    // Now load hh-a, start slow createStore, switch to hh-b mid-flight
+    await store.syncAuth(false, 'hh-a')
+    const createPromise = store.addStore({ name: 'ウエルシア' })
+    await store.syncAuth(false, 'hh-b')
+    deferredCreateA.resolve()
+
+    const createResult = await createPromise
+    expect(createResult.ok).toBe(false)
+    expect(store.getState().householdId).toBe('hh-b')
+    expect(store.getState().snapshot.stores).toEqual([])
+
+    // Sign out clears snapshot and error
+    await store.syncAuth(false, null)
+    expect(store.getState().householdId).toBeNull()
+    expect(store.getState().snapshot.items).toEqual([])
+  })
+})
+
+describe('HouseholdStore mutations, cascade deletes & PriceBook sync', () => {
+  it('applies creates and cascade deletes consistently and keeps PriceBook in sync', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    // Add item, brand, store, and record
+    const itemRes = await store.addItem({
+      name: 'キッチンペーパー',
+      location: 'キッチン',
+      base_unit_label: '100カット',
+      base_unit_value: 100,
+    })
+    expect(itemRes.ok).toBe(true)
+    if (!itemRes.ok) return
+
+    const brandRes = await store.addBrand({
+      item_id: itemRes.data.id,
+      name: 'スコッティ',
+      package_type: 'box',
+    })
+    expect(brandRes.ok).toBe(true)
+    if (!brandRes.ok) return
+
+    const storeRes = await store.addStore({ name: 'エバグリーン' })
+    expect(storeRes.ok).toBe(true)
+    if (!storeRes.ok) return
+
+    const recordRes = await store.addRecord({
+      brand_id: brandRes.data.id,
+      store_id: storeRes.data.id,
+      price_without_tax: 240,
+      content_amount: 200,
+      unit_price: 120,
+      purchase_date: '2026-12-27',
+    })
+    expect(recordRes.ok).toBe(true)
+    if (!recordRes.ok) return
+
+    // PriceBook reflects newly added entities immediately
+    expect(store.getState().priceBook.listPurchaseHistory()[0]).toMatchObject({
+      id: recordRes.data.id,
+      formattedBrandName: 'スコッティ (箱)',
+      storeName: 'エバグリーン',
+    })
+
+    // Cascade delete item -> removes item, its brand, AND its purchase record
+    const delItemRes = await store.deleteItem(itemRes.data.id)
+    expect(delItemRes).toEqual({ ok: true })
+    expect(store.getState().snapshot.items.some((i) => i.id === itemRes.data.id)).toBe(false)
+    expect(store.getState().snapshot.brands.some((b) => b.id === brandRes.data.id)).toBe(false)
+    expect(store.getState().snapshot.records.some((r) => r.id === recordRes.data.id)).toBe(false)
+    expect(repo.getStoredSnapshot('hh-a').records.some((r) => r.id === recordRes.data.id)).toBe(
+      false
+    )
+
+    // Cascade delete brand -> removes brand and its purchase records
+    const delBrandRes = await store.deleteBrand('brand-cucute')
+    expect(delBrandRes).toEqual({ ok: true })
+    expect(store.getState().snapshot.brands.some((b) => b.id === 'brand-cucute')).toBe(false)
+    expect(store.getState().snapshot.records.some((r) => r.id === 'rec-detergent-1')).toBe(false)
+
+    // Cascade delete store -> removes store and remaining record for that store
+    const delStoreRes = await store.deleteStore('store-tsuruha')
+    expect(delStoreRes).toEqual({ ok: true })
+    expect(store.getState().snapshot.stores.some((s) => s.id === 'store-tsuruha')).toBe(false)
+    expect(store.getState().snapshot.records.some((r) => r.id === 'rec-shampoo-1')).toBe(false)
+    expect(store.getState().priceBook.listPurchaseHistory()).toEqual([])
+  })
+
+  it('returns error results without corrupting local state when unauthenticated or repository fails', async () => {
+    const baseRepo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      async deleteItemCascade() {
+        throw new Error('カテゴリの削除に失敗しました。アクセス権限がないか、入力内容が制限を超えています。')
+      },
+      async createRecord() {
+        throw new Error('購入記録の保存に失敗しました。')
+      },
+    }
+
+    const store = createHouseholdStore(repo)
+
+    // Calling mutation without loaded householdId fails cleanly
+    const noHouseholdRes = await store.addStore({ name: 'テスト店' })
+    expect(noHouseholdRes.ok).toBe(false)
+
+    await store.syncAuth(false, 'hh-a')
+    const beforeItems = store.getState().snapshot.items.map((i) => i.id)
+    const beforeRecords = store.getState().snapshot.records.map((r) => r.id)
+
+    const delFail = await store.deleteItem('item-detergent')
+    expect(delFail).toEqual({
+      ok: false,
+      error: 'カテゴリの削除に失敗しました。アクセス権限がないか、入力内容が制限を超えています。',
+    })
+    expect(store.getState().snapshot.items.map((i) => i.id)).toEqual(beforeItems)
+
+    const recFail = await store.addRecord({
+      brand_id: 'brand-cucute',
+      store_id: 'store-cosmos',
+      price_without_tax: 250,
+      content_amount: 700,
+      unit_price: 35.7,
+      purchase_date: '2026-12-27',
+    })
+    expect(recFail).toEqual({
+      ok: false,
+      error: '購入記録の保存に失敗しました。',
+    })
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(beforeRecords)
+  })
+})
+
+describe('HouseholdStore pack settings & record breakdown support', () => {
+  it('supports addItem with pack settings, updateItem preserving brands/records and refreshing PriceBook, and addRecord with breakdown', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    // Add category with pack input disabled initially and whitespace label normalized to null
+    const itemRes = await store.addItem({
+      name: 'トイレットペーパー（ダブル）',
+      location: 'トイレ',
+      base_unit_label: '100m',
+      base_unit_value: 100,
+      pack_input_enabled: false,
+      pack_unit_label: '   ',
+    })
+    expect(itemRes.ok).toBe(true)
+    if (!itemRes.ok) return
+    expect(itemRes.data.pack_input_enabled).toBe(false)
+    expect(itemRes.data.pack_unit_label).toBeNull()
+
+    const brandRes = await store.addBrand({
+      item_id: itemRes.data.id,
+      name: 'ネピア',
+      package_type: null,
+    })
+    expect(brandRes.ok).toBe(true)
+    if (!brandRes.ok) return
+
+    const recRes = await store.addRecord({
+      brand_id: brandRes.data.id,
+      store_id: 'store-cosmos',
+      price_without_tax: 300,
+      content_amount: 300,
+      unit_amount: 25,
+      pack_count: 12,
+      unit_price: 100,
+      purchase_date: '2026-12-27',
+    })
+    expect(recRes.ok).toBe(true)
+    if (!recRes.ok) return
+
+    // Before updateItem, formattedQuantity has no pack unit label
+    expect(store.getState().priceBook.listPurchaseHistory()[0]).toMatchObject({
+      id: recRes.data.id,
+      unitAmount: 25,
+      packCount: 12,
+      formattedQuantity: '25m × 12（計300m）',
+    })
+
+    // Update pack settings -> preserves brands/records and immediately updates PriceBook
+    const updateRes = await store.updateItem(itemRes.data.id, {
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+    expect(updateRes.ok).toBe(true)
+    if (!updateRes.ok) return
+    expect(updateRes.data).toMatchObject({
+      id: itemRes.data.id,
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+
+    // Brands and records remain intact
+    expect(store.getState().snapshot.brands.some((b) => b.id === brandRes.data.id)).toBe(true)
+    expect(store.getState().snapshot.records.some((r) => r.id === recRes.data.id)).toBe(true)
+
+    // PriceBook immediately reflects the new pack_input_enabled and pack_unit_label
+    const ws = store.getState().priceBook.getCategoryWorkspace(itemRes.data.id, {
+      brandId: brandRes.data.id,
+    })!
+    expect(ws.category).toMatchObject({
+      packInputEnabled: true,
+      packUnitLabel: 'ロール',
+    })
+    expect(ws.benchmarks.latest?.formattedQuantity).toBe('25m × 12ロール（計300m）')
+    expect(store.getState().priceBook.listPurchaseHistory()[0].formattedQuantity).toBe(
+      '25m × 12ロール（計300m）'
+    )
+  })
+
+  it('loads legacy snapshot records without pack fields cleanly', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    const history = store.getState().priceBook.listPurchaseHistory()
+    expect(history[0]).toMatchObject({
+      id: 'rec-shampoo-1',
+      unitAmount: 480,
+      packCount: 1,
+      formattedQuantity: '480ml',
+    })
+  })
+
+  it('updates category location via updateItem and regroups PriceBook without losing brands or records', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    const itemRes = await store.addItem({
+      name: 'トイレットペーパー',
+      location: null,
+      base_unit_label: '100m',
+      base_unit_value: 100,
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+    expect(itemRes.ok).toBe(true)
+    if (!itemRes.ok) return
+
+    const groupsBefore = store.getState().priceBook.listCategoryGroups()
+    expect(groupsBefore.find((g) => g.location === 'その他')?.categories.some((c) => c.id === itemRes.data.id)).toBe(true)
+
+    const updateRes = await store.updateItem(itemRes.data.id, {
+      location: 'トイレ',
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
+    expect(updateRes.ok).toBe(true)
+    if (!updateRes.ok) return
+    expect(updateRes.data.location).toBe('トイレ')
+
+    const groupsAfter = store.getState().priceBook.listCategoryGroups()
+    expect(groupsAfter.find((g) => g.location === 'トイレ')?.categories.some((c) => c.id === itemRes.data.id)).toBe(true)
+    expect(groupsAfter.find((g) => g.location === 'その他')?.categories.some((c) => c.id === itemRes.data.id) ?? false).toBe(false)
+  })
+})

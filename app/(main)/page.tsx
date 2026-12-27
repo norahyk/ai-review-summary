@@ -1,35 +1,16 @@
 'use client'
 
-import { useMasterDataContext } from '@/app/providers/master-data-provider'
-import { Card } from "@/components/ui/card"
-import { Loader2 } from 'lucide-react'
-import Link from 'next/link'
-import { DynamicIcon } from '@/components/ui/dynamic-icon'
 import { useMemo } from 'react'
+import Link from 'next/link'
+import { Loader2 } from 'lucide-react'
+import { useHouseholdData } from '@/app/providers/household-data-provider'
+import { Card } from '@/components/ui/card'
+import { DynamicIcon } from '@/components/ui/dynamic-icon'
 
 export default function CategorySelectionPage() {
-  const { items, loading } = useMasterDataContext()
+  const { priceBook, loading } = useHouseholdData()
 
-  const groupedItems = useMemo(() => {
-    const groups: Record<string, typeof items> = {
-      'キッチン': [],
-      '洗面': [],
-      'ランドリー': [],
-      'お風呂': [],
-      'トイレ': [],
-      'その他': []
-    }
-
-    items.forEach(item => {
-      const loc = item.location || 'その他'
-      if (!groups[loc]) {
-        groups[loc] = []
-      }
-      groups[loc].push(item)
-    })
-
-    return groups
-  }, [items])
+  const categoryGroups = useMemo(() => priceBook.listCategoryGroups(), [priceBook])
 
   if (loading) {
     return (
@@ -39,10 +20,6 @@ export default function CategorySelectionPage() {
     )
   }
 
-  const predefinedOrder = ['キッチン', '洗面', 'ランドリー', 'お風呂', 'トイレ', 'その他']
-  const allKeys = Object.keys(groupedItems)
-  const sortedKeys = Array.from(new Set([...predefinedOrder, ...allKeys]))
-
   return (
     <div className="space-y-8 animate-in fade-in duration-500 pb-10">
       <div>
@@ -51,26 +28,21 @@ export default function CategorySelectionPage() {
       </div>
 
       <div className="space-y-8">
-        {sortedKeys.map(key => {
-          const groupItems = groupedItems[key]
-          if (!groupItems || groupItems.length === 0) return null
-
-          return (
-            <div key={key} className="space-y-4">
-              <h2 className="text-lg font-bold border-b pb-2">{key}</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                {groupItems.map(item => (
-                  <Link key={item.id} href={`/items/${item.id}`} className="block">
-                    <Card className="hover:bg-muted/50 hover:border-primary/50 transition-all flex flex-col items-center justify-center p-6 h-32 text-center rounded-2xl cursor-pointer active:scale-95 duration-200">
-                      <DynamicIcon name={item.icon_name || 'Box'} className="w-10 h-10 mb-3 text-primary" />
-                      <span className="font-bold text-sm">{item.name}</span>
-                    </Card>
-                  </Link>
-                ))}
-              </div>
+        {categoryGroups.map((group) => (
+          <div key={group.location} className="space-y-4">
+            <h2 className="text-lg font-bold border-b pb-2">{group.location}</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+              {group.categories.map((category) => (
+                <Link key={category.id} href={`/items/${category.id}`} className="block">
+                  <Card className="hover:bg-muted/50 hover:border-primary/50 transition-all flex flex-col items-center justify-center p-6 h-32 text-center rounded-2xl cursor-pointer active:scale-95 duration-200">
+                    <DynamicIcon name={category.iconName || 'Box'} className="w-10 h-10 mb-3 text-primary" />
+                    <span className="font-bold text-sm">{category.name}</span>
+                  </Card>
+                </Link>
+              ))}
             </div>
-          )
-        })}
+          </div>
+        ))}
       </div>
     </div>
   )

@@ -15,9 +15,14 @@ import {
   AlertCircle,
   ArrowLeft,
 } from 'lucide-react'
-import type { User as FirebaseUser } from 'firebase/auth'
 import { useAuth } from '@/app/providers/auth-provider'
-import type { ProfileUpdateInput, UserProfile } from '@/lib/firebase/profile'
+import type {
+  ProfileUpdateInput,
+  SaveProfileResult,
+  SessionActionResult,
+  SessionUser,
+  UserProfile,
+} from '@/lib/domain'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 
@@ -27,10 +32,10 @@ function AccountFormFields({
   saveProfile,
   signOutUser,
 }: {
-  user: FirebaseUser
+  user: SessionUser
   profile: UserProfile
-  saveProfile: (input: ProfileUpdateInput) => Promise<UserProfile>
-  signOutUser: () => Promise<void>
+  saveProfile: (input: ProfileUpdateInput) => Promise<SaveProfileResult>
+  signOutUser: () => Promise<SessionActionResult>
 }) {
   const router = useRouter()
   const [saving, setSaving] = useState(false)
@@ -45,52 +50,49 @@ function AccountFormFields({
   } | null>(null)
 
   async function handleUpdateProfile() {
-    try {
-      setSaving(true)
-      setNotification(null)
+    setSaving(true)
+    setNotification(null)
 
-      const updated = await saveProfile({
-        full_name: fullname || null,
-        username: username || null,
-        website: website || null,
-        household_id: householdId,
-      })
+    const result = await saveProfile({
+      full_name: fullname || null,
+      username: username || null,
+      website: website || null,
+      household_id: householdId,
+    })
 
-      setFullname(updated.full_name ?? '')
-      setUsername(updated.username ?? '')
-      setWebsite(updated.website ?? '')
-      setHouseholdId(updated.household_id)
+    setSaving(false)
 
-      setNotification({
-        type: 'success',
-        message: 'プロフィールを更新しました',
-      })
-    } catch (error) {
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : 'プロフィールの更新に失敗しました'
+    if (!result.ok) {
       setNotification({
         type: 'error',
-        message,
+        message: result.error,
       })
-    } finally {
-      setSaving(false)
+      return
     }
+
+    setFullname(result.data.full_name ?? '')
+    setUsername(result.data.username ?? '')
+    setWebsite(result.data.website ?? '')
+    setHouseholdId(result.data.household_id)
+
+    setNotification({
+      type: 'success',
+      message: 'プロフィールを更新しました',
+    })
   }
 
   async function handleSignOut() {
-    try {
-      setSigningOut(true)
-      await signOutUser()
-      router.replace('/login')
-    } catch {
+    setSigningOut(true)
+    const result = await signOutUser()
+    if (!result.ok) {
       setNotification({
         type: 'error',
-        message: 'ログアウトに失敗しました',
+        message: result.error,
       })
       setSigningOut(false)
+      return
     }
+    router.replace('/login')
   }
 
   return (
@@ -208,14 +210,14 @@ function AccountFormFields({
             className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5"
           >
             <User className="w-3.5 h-3.5 text-slate-400" />
-            招待コード (共有グループID)
+            招待コード（世帯ID）
           </label>
           <div className="flex gap-2">
             <Input
               id="household_id"
               type="text"
               maxLength={128}
-              placeholder="パートナーのコードを入力して合流"
+              placeholder="パートナーの世帯IDを入力して合流"
               value={householdId}
               onChange={(e) => setHouseholdId(e.target.value)}
               className="font-mono text-sm"
@@ -236,7 +238,7 @@ function AccountFormFields({
             </Button>
           </div>
           <p className="mt-1 text-[11px] text-slate-400">
-            パートナーの招待コード（または移行済みの共有グループID）を入力して更新すると、同じデータを共有できます。
+            パートナーの招待コード（世帯ID）を入力して更新すると、同じ世帯のデータを共有できます。
             <br />
             （自分のコードを相手に教えて入力してもらっても構いません）
           </p>

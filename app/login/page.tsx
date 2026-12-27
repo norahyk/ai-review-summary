@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, Loader2, LogIn, Mail, Lock, UserPlus } from 'lucide-react'
 import { useAuth } from '@/app/providers/auth-provider'
-import { getAuthErrorMessage } from '@/lib/firebase/auth-errors'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -27,32 +26,23 @@ export default function LoginPage() {
   const handleGoogleSignIn = async () => {
     setErrorMessage(null)
     setSubmitting('google')
-    try {
-      await signInWithGoogle()
-    } catch (error) {
-      setErrorMessage(getAuthErrorMessage(error))
-    } finally {
-      setSubmitting(null)
+    const result = await signInWithGoogle()
+    setSubmitting(null)
+    if (!result.ok) {
+      setErrorMessage(result.error)
     }
   }
 
   const handleEmailAuth = async (mode: 'login' | 'signup') => {
-    if (!email.trim() || !password) {
-      setErrorMessage('メールアドレスとパスワードを入力してください。')
-      return
-    }
     setErrorMessage(null)
     setSubmitting(mode)
-    try {
-      if (mode === 'login') {
-        await signInWithEmail(email.trim(), password)
-      } else {
-        await signUpWithEmail(email.trim(), password)
-      }
-    } catch (error) {
-      setErrorMessage(getAuthErrorMessage(error))
-    } finally {
-      setSubmitting(null)
+    const result =
+      mode === 'login'
+        ? await signInWithEmail(email, password)
+        : await signUpWithEmail(email, password)
+    setSubmitting(null)
+    if (!result.ok) {
+      setErrorMessage(result.error)
     }
   }
 
@@ -121,7 +111,7 @@ export default function LoginPage() {
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault()
-              handleEmailAuth('login')
+              void handleEmailAuth('login')
             }}
           >
             <div className="space-y-1.5">
@@ -173,7 +163,7 @@ export default function LoginPage() {
                 type="button"
                 variant="outline"
                 disabled={!configured || submitting !== null}
-                onClick={() => handleEmailAuth('signup')}
+                onClick={() => void handleEmailAuth('signup')}
               >
                 {submitting === 'signup' ? (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
