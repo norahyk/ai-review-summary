@@ -9,6 +9,7 @@ import {
   type Brand,
   type HouseholdCreateResult,
   type HouseholdDeleteResult,
+  type HouseholdMutationResult,
   type Item,
   type ItemPackSettingsPatch,
   type NewBrandInput,
@@ -18,6 +19,7 @@ import {
   type PriceBook,
   type PurchaseRecord,
   type StoreDef,
+  type UpdatePurchaseRecordInput,
 } from '@/lib/domain'
 
 export type HouseholdDataContextValue = {
@@ -30,13 +32,18 @@ export type HouseholdDataContextValue = {
   priceBook: PriceBook
   refetch: () => Promise<void>
   addItem: (input: NewItemInput) => Promise<HouseholdCreateResult<Item>>
-  updateItem: (itemId: string, patch: ItemPackSettingsPatch) => Promise<HouseholdCreateResult<Item>>
+  updateItem: (itemId: string, patch: ItemPackSettingsPatch) => Promise<HouseholdMutationResult<Item>>
   deleteItem: (itemId: string) => Promise<HouseholdDeleteResult>
   addBrand: (input: NewBrandInput) => Promise<HouseholdCreateResult<Brand>>
   deleteBrand: (brandId: string) => Promise<HouseholdDeleteResult>
   addStore: (input: NewStoreInput) => Promise<HouseholdCreateResult<StoreDef>>
   deleteStore: (storeId: string) => Promise<HouseholdDeleteResult>
   addRecord: (input: NewPurchaseRecordInput) => Promise<HouseholdCreateResult<PurchaseRecord>>
+  updateRecord: (
+    recordId: string,
+    input: UpdatePurchaseRecordInput
+  ) => Promise<HouseholdMutationResult<PurchaseRecord>>
+  deleteRecord: (recordId: string) => Promise<HouseholdDeleteResult>
 }
 
 const HouseholdDataContext = createContext<HouseholdDataContextValue | null>(null)
@@ -77,6 +84,8 @@ export function HouseholdDataProvider({ children }: { children: React.ReactNode 
       addStore: store.addStore,
       deleteStore: store.deleteStore,
       addRecord: store.addRecord,
+      updateRecord: store.updateRecord,
+      deleteRecord: store.deleteRecord,
     }),
     [effectiveLoading, state, store]
   )

@@ -233,8 +233,8 @@ export type PurchaseRecordEditDraft = {
   readonly brandId: string
   readonly storeId: string
   readonly purchaseDate: string
-  readonly priceWithoutTax: number
-  readonly contentAmount: number
+  readonly priceWithoutTax: string
+  readonly contentAmount: string
 }
 
 export type PurchaseRecordEditWorkspace = {
@@ -264,7 +264,7 @@ export interface PriceBook {
   evaluatePurchaseRecordEdit(
     recordId: string,
     draft: PurchaseRecordEditDraft
-  ): PurchaseRecordEditEvaluation
+  ): PurchaseRecordEditEvaluation | null
   evaluatePurchase(input: EvaluatePurchaseInput): EvaluatePurchaseResult
   buildPurchaseRecord(input: BuildPurchaseRecordInput): BuildPurchaseRecordResult
 }
@@ -327,6 +327,79 @@ function roundUnitPrice(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded
 }
 
+function parseNumericInput(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const parsed = Number(trimmed)
+  if (!Number.isFinite(parsed)) return null
+  return Object.is(parsed, -0) ? 0 : parsed
+}
+
+function isValidPriceBound(value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && value <= MAX_PURCHASE_NUMBER
+}
+
+function isValidPositiveBound(value: number): boolean {
+  return Number.isFinite(value) && value > 0 && value <= MAX_PURCHASE_NUMBER
+}
+
+type NumericPurchaseEvaluation =
+  | {
+      readonly ok: true
+      readonly priceWithoutTax: number
+      readonly totalContentAmount: number
+      readonly unitMultiplier: number
+      readonly currentUnitPrice: number
+      readonly roundedUnitPrice: number
+    }
+  | {
+      readonly ok: false
+      readonly reason:
+        | 'invalid_base_unit_value'
+        | 'invalid_price'
+        | 'invalid_content_amount'
+        | 'invalid_unit_price'
+      readonly roundedUnitPrice: number | null
+    }
+
+function evaluateUnitPriceNumbers(params: {
+  readonly baseUnitValue: number
+  readonly priceWithoutTax: number | null
+  readonly totalContentAmount: number | null
+}): NumericPurchaseEvaluation {
+  if (!isValidPositiveBound(params.baseUnitValue)) {
+    return { ok: false, reason: 'invalid_base_unit_value', roundedUnitPrice: null }
+  }
+  if (params.priceWithoutTax === null || !isValidPriceBound(params.priceWithoutTax)) {
+    return { ok: false, reason: 'invalid_price', roundedUnitPrice: null }
+  }
+  if (
+    params.totalContentAmount === null ||
+    !isValidPositiveBound(params.totalContentAmount)
+  ) {
+    return { ok: false, reason: 'invalid_content_amount', roundedUnitPrice: null }
+  }
+  const unitMultiplier = params.totalContentAmount / params.baseUnitValue
+  const currentUnitPrice = params.priceWithoutTax / unitMultiplier
+  const roundedUnitPrice = roundUnitPrice(currentUnitPrice)
+  const validRounded = Number.isFinite(roundedUnitPrice) ? roundedUnitPrice : null
+  if (
+    !Number.isFinite(currentUnitPrice) ||
+    validRounded === null ||
+    !isValidPriceBound(validRounded)
+  ) {
+    return { ok: false, reason: 'invalid_unit_price', roundedUnitPrice: validRounded }
+  }
+  return {
+    ok: true,
+    priceWithoutTax: params.priceWithoutTax,
+    totalContentAmount: params.totalContentAmount,
+    unitMultiplier,
+    currentUnitPrice,
+    roundedUnitPrice: validRounded,
+  }
+}
+
 function roundAmount(value: number): number {
   const rounded = Math.round(value * 10000) / 10000
   return Object.is(rounded, -0) ? 0 : rounded
@@ -341,22 +414,31 @@ function normalizePackUnitLabel(label: string | null | undefined): string | null
   return trimmed ? trimmed : null
 }
 
+function hasValidRecordPackBreakdown(
+  record: PurchaseRecord
+): record is PurchaseRecord & { readonly unit_amount: number; readonly pack_count: number } {
+  return (
+    typeof record.unit_amount === 'number' &&
+    Number.isFinite(record.unit_amount) &&
+    record.unit_amount > 0 &&
+    record.unit_amount <= MAX_PURCHASE_NUMBER &&
+    typeof record.pack_count === 'number' &&
+    Number.isInteger(record.pack_count) &&
+    record.pack_count >= 1 &&
+    record.pack_count <= MAX_PACK_COUNT &&
+    Math.abs(record.content_amount - record.unit_amount * record.pack_count) <= 0.01
+  )
+}
+
 function normalizeRecordQuantity(record: PurchaseRecord): {
   readonly unitAmount: number
   readonly packCount: number
   readonly contentAmount: number
 } {
-  const hasValidBreakdown =
-    typeof record.unit_amount === 'number' &&
-    Number.isFinite(record.unit_amount) &&
-    record.unit_amount > 0 &&
-    typeof record.pack_count === 'number' &&
-    Number.isInteger(record.pack_count) &&
-    record.pack_count >= 1
-  if (hasValidBreakdown) {
+  if (hasValidRecordPackBreakdown(record)) {
     return {
-      unitAmount: record.unit_amount as number,
-      packCount: record.pack_count as number,
+      unitAmount: record.unit_amount,
+      packCount: record.pack_count,
       contentAmount: record.content_amount,
     }
   }
@@ -427,31 +509,6 @@ function selectMetricReference(
   }
 }
 
-function formatBuildRecordError(reason: BuildPurchaseRecordError): string {
-  switch (reason) {
-    case 'category_not_found':
-      return '参照先のカテゴリが見つかりません。'
-    case 'brand_not_found':
-      return 'ブランドを選択してください。'
-    case 'brand_category_mismatch':
-      return '同じカテゴリのブランドを選択してください。'
-    case 'store_not_found':
-      return '店舗を選択してください。'
-    case 'invalid_purchase_date':
-      return '購入日は正しい日付で入力してください。'
-    case 'invalid_base_unit_value':
-      return 'カテゴリの基準単位が不正です。'
-    case 'invalid_price':
-      return '税抜価格は0〜100,000,000の範囲で入力してください。'
-    case 'invalid_content_amount':
-      return '総内容量は0より大きく100,000,000以下の数値で入力してください。'
-    case 'invalid_pack_count':
-      return '入数は1以上の整数で入力してください。'
-    case 'invalid_unit_price':
-      return '算出された単価が上限（100,000,000）を超えています。'
-  }
-}
-
 export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
   const itemsById = new Map<string, Item>()
   const categorySummariesById = new Map<string, CategorySummary>()
@@ -492,20 +549,19 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
   }
 
   const storesById = new Map<string, StoreDef>()
+  const storesList: StoreDef[] = []
   for (const store of snapshot.stores) {
     storesById.set(store.id, store)
+    storesList.push(store)
   }
 
   // Immutable stable descending sort by purchase_date (YYYY-MM-DD)
   const sortedRecords = [...snapshot.records].sort(comparePurchaseDateDesc)
   const recordsById = new Map<string, PurchaseRecord>()
-  for (const record of sortedRecords) {
-    recordsById.set(record.id, record)
-  }
-
   const recordsByBrand = new Map<string, PurchaseRecord[]>()
   const recordsByCategory = new Map<string, PurchaseRecord[]>()
   for (const record of sortedRecords) {
+    recordsById.set(record.id, record)
     const brandRecords = recordsByBrand.get(record.brand_id)
     if (brandRecords) {
       brandRecords.push(record)
@@ -632,6 +688,9 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
         readonly unitAmount: number
         readonly packCount: number
         readonly totalContentAmount: number
+        readonly unitMultiplier: number
+        readonly currentUnitPrice: number
+        readonly roundedUnitPrice: number
       }
     | { readonly ok: false; readonly reason: PurchaseValidationError } => {
     const category = categorySummariesById.get(itemId)
@@ -645,18 +704,13 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
     if (brand.item_id !== itemId) {
       return { ok: false, reason: 'brand_category_mismatch' }
     }
-    if (!Number.isFinite(category.baseUnitValue) || category.baseUnitValue <= 0) {
+    if (!isValidPositiveBound(category.baseUnitValue)) {
       return { ok: false, reason: 'invalid_base_unit_value' }
     }
-    if (!Number.isFinite(priceWithoutTax) || priceWithoutTax < 0 || priceWithoutTax > MAX_PURCHASE_NUMBER) {
+    if (!isValidPriceBound(priceWithoutTax)) {
       return { ok: false, reason: 'invalid_price' }
     }
-    if (
-      typeof rawUnitAmount !== 'number' ||
-      !Number.isFinite(rawUnitAmount) ||
-      rawUnitAmount <= 0 ||
-      rawUnitAmount > MAX_PURCHASE_NUMBER
-    ) {
+    if (typeof rawUnitAmount !== 'number' || !isValidPositiveBound(rawUnitAmount)) {
       return { ok: false, reason: 'invalid_content_amount' }
     }
     const packCount = rawPackCount === undefined ? 1 : rawPackCount
@@ -670,54 +724,24 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
       return { ok: false, reason: 'invalid_pack_count' }
     }
     const totalContentAmount = roundAmount(rawUnitAmount * packCount)
-    if (
-      !Number.isFinite(totalContentAmount) ||
-      totalContentAmount <= 0 ||
-      totalContentAmount > MAX_PURCHASE_NUMBER
-    ) {
-      return { ok: false, reason: 'invalid_content_amount' }
+    const numeric = evaluateUnitPriceNumbers({
+      baseUnitValue: category.baseUnitValue,
+      priceWithoutTax,
+      totalContentAmount,
+    })
+    if (!numeric.ok) {
+      return { ok: false, reason: numeric.reason }
     }
-    return { ok: true, category, brand, unitAmount: rawUnitAmount, packCount, totalContentAmount }
-  }
-
-  const buildPurchaseRecord = (input: BuildPurchaseRecordInput): BuildPurchaseRecordResult => {
-    const resolvedUnitAmount =
-      input.unitAmount !== undefined ? input.unitAmount : input.contentAmount
-    const validated = validateCalculationInputs(
-      input.itemId,
-      input.brandId,
-      input.priceWithoutTax,
-      resolvedUnitAmount,
-      input.packCount
-    )
-    if (!validated.ok) return validated
-
-    if (!storesById.has(input.storeId)) {
-      return { ok: false, reason: 'store_not_found' }
-    }
-    if (!isValidDateString(input.purchaseDate)) {
-      return { ok: false, reason: 'invalid_purchase_date' }
-    }
-
-    const currentUnitPrice =
-      input.priceWithoutTax / (validated.totalContentAmount / validated.category.baseUnitValue)
-    const roundedUnitPrice = roundUnitPrice(currentUnitPrice)
-    if (!Number.isFinite(roundedUnitPrice) || roundedUnitPrice < 0 || roundedUnitPrice > MAX_PURCHASE_NUMBER) {
-      return { ok: false, reason: 'invalid_unit_price' }
-    }
-
     return {
       ok: true,
-      record: {
-        brand_id: input.brandId,
-        store_id: input.storeId,
-        price_without_tax: input.priceWithoutTax,
-        content_amount: validated.totalContentAmount,
-        unit_amount: validated.unitAmount,
-        pack_count: validated.packCount,
-        unit_price: roundedUnitPrice,
-        purchase_date: input.purchaseDate,
-      },
+      category,
+      brand,
+      unitAmount: rawUnitAmount,
+      packCount,
+      totalContentAmount: numeric.totalContentAmount,
+      unitMultiplier: numeric.unitMultiplier,
+      currentUnitPrice: numeric.currentUnitPrice,
+      roundedUnitPrice: numeric.roundedUnitPrice,
     }
   }
 
@@ -895,20 +919,21 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
       const category = brand ? (categorySummariesById.get(brand.item_id) ?? null) : null
       const isReferenceMissing = !brand || !category
       const isStoreMissing = !storesById.has(record.store_id)
+      const brands = category ? (brandOptionsByCategory.get(category.id) ?? []) : []
 
       return {
         record,
         category,
         isReferenceMissing,
         isStoreMissing,
-        brands: category ? (brandOptionsByCategory.get(category.id) ?? []) : [],
-        stores: [...snapshot.stores],
+        brands,
+        stores: storesList,
         initialDraft: {
-          brandId: record.brand_id,
-          storeId: record.store_id,
+          brandId: isReferenceMissing ? '' : record.brand_id,
+          storeId: isStoreMissing ? '' : record.store_id,
           purchaseDate: record.purchase_date,
-          priceWithoutTax: record.price_without_tax,
-          contentAmount: record.content_amount,
+          priceWithoutTax: String(record.price_without_tax),
+          contentAmount: String(record.content_amount),
         },
       }
     },
@@ -916,79 +941,171 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
     evaluatePurchaseRecordEdit(
       recordId: string,
       draft: PurchaseRecordEditDraft
-    ): PurchaseRecordEditEvaluation {
+    ): PurchaseRecordEditEvaluation | null {
       const record = recordsById.get(recordId)
-      if (!record) {
-        return {
-          hasChanges: false,
-          previewUnitPrice: null,
-          canSave: false,
-          validationError: '対象の購入記録が見つかりません。',
-          patch: null,
-        }
-      }
+      if (!record) return null
 
+      const originalBrand = brandsById.get(record.brand_id)
+      const category = originalBrand ? (categorySummariesById.get(originalBrand.item_id) ?? null) : null
+      const isReferenceMissing = !originalBrand || !category
+      const isStoreMissing = !storesById.has(record.store_id)
+
+      const parsedPrice = parseNumericInput(draft.priceWithoutTax)
+      const parsedAmount = parseNumericInput(draft.contentAmount)
+
+      const baselineBrandId = isReferenceMissing ? '' : record.brand_id
+      const baselineStoreId = isStoreMissing ? '' : record.store_id
+      const priceChanged =
+        parsedPrice === null
+          ? draft.priceWithoutTax.trim() !== String(record.price_without_tax)
+          : parsedPrice !== record.price_without_tax
+      const amountChanged =
+        parsedAmount === null
+          ? draft.contentAmount.trim() !== String(record.content_amount)
+          : parsedAmount !== record.content_amount
       const hasChanges =
-        draft.brandId !== record.brand_id ||
-        draft.storeId !== record.store_id ||
+        draft.brandId !== baselineBrandId ||
+        draft.storeId !== baselineStoreId ||
         draft.purchaseDate !== record.purchase_date ||
-        draft.priceWithoutTax !== record.price_without_tax ||
-        draft.contentAmount !== record.content_amount
+        priceChanged ||
+        amountChanged
 
-      const brand = brandsById.get(record.brand_id)
-      const category = brand ? (categorySummariesById.get(brand.item_id) ?? null) : null
-      if (!brand || !category) {
+      if (isReferenceMissing) {
         return {
           hasChanges,
           previewUnitPrice: null,
           canSave: false,
-          validationError: '参照先のブランドまたはカテゴリが削除されているため編集できません。削除のみ実行できます。',
+          validationError:
+            '参照先のブランドまたはカテゴリが見つからないため編集できません。不要な場合は削除してください。',
           patch: null,
         }
       }
 
-      let previewUnitPrice: number | null = null
-      if (
-        Number.isFinite(category.baseUnitValue) &&
-        category.baseUnitValue > 0 &&
-        Number.isFinite(draft.priceWithoutTax) &&
-        draft.priceWithoutTax >= 0 &&
-        Number.isFinite(draft.contentAmount) &&
-        draft.contentAmount > 0
-      ) {
-        const computed = roundUnitPrice(
-          draft.priceWithoutTax / (draft.contentAmount / category.baseUnitValue)
-        )
-        if (Number.isFinite(computed) && computed >= 0) {
-          previewUnitPrice = computed
-        }
-      }
-
-      const built = buildPurchaseRecord({
-        itemId: category.id,
-        brandId: draft.brandId,
-        storeId: draft.storeId,
-        priceWithoutTax: draft.priceWithoutTax,
-        contentAmount: draft.contentAmount,
-        purchaseDate: draft.purchaseDate,
+      const numeric = evaluateUnitPriceNumbers({
+        baseUnitValue: category.baseUnitValue,
+        priceWithoutTax: parsedPrice,
+        totalContentAmount: parsedAmount,
       })
+      const previewUnitPrice = numeric.roundedUnitPrice
 
-      if (!built.ok) {
+      const selectedBrand = brandsById.get(draft.brandId)
+      if (!draft.brandId) {
         return {
           hasChanges,
           previewUnitPrice,
           canSave: false,
-          validationError: formatBuildRecordError(built.reason),
+          validationError: 'ブランドを選択してください。',
+          patch: null,
+        }
+      }
+      if (!selectedBrand || selectedBrand.item_id !== category.id) {
+        return {
+          hasChanges,
+          previewUnitPrice,
+          canSave: false,
+          validationError: '同一カテゴリ内の登録済みブランドを選択してください。',
           patch: null,
         }
       }
 
+      if (!draft.storeId || !storesById.has(draft.storeId)) {
+        return {
+          hasChanges,
+          previewUnitPrice,
+          canSave: false,
+          validationError:
+            isStoreMissing && !draft.storeId
+              ? '参照先の店舗が見つかりません。登録済みの店舗を選択してください。'
+              : '店舗を選択してください。',
+          patch: null,
+        }
+      }
+
+      if (!isValidDateString(draft.purchaseDate)) {
+        return {
+          hasChanges,
+          previewUnitPrice,
+          canSave: false,
+          validationError: '購入日は正しい日付（YYYY-MM-DD）で入力してください。',
+          patch: null,
+        }
+      }
+
+      if (!numeric.ok) {
+        switch (numeric.reason) {
+          case 'invalid_base_unit_value':
+            return {
+              hasChanges,
+              previewUnitPrice: null,
+              canSave: false,
+              validationError: 'カテゴリの基準単位が不正なため保存できません。',
+              patch: null,
+            }
+          case 'invalid_price':
+            return {
+              hasChanges,
+              previewUnitPrice: null,
+              canSave: false,
+              validationError:
+                parsedPrice !== null && parsedPrice > MAX_PURCHASE_NUMBER
+                  ? '税抜価格は100,000,000円以下で入力してください。'
+                  : '税抜価格は0以上の数値で入力してください。',
+              patch: null,
+            }
+          case 'invalid_content_amount':
+            return {
+              hasChanges,
+              previewUnitPrice: null,
+              canSave: false,
+              validationError:
+                parsedAmount !== null && parsedAmount > MAX_PURCHASE_NUMBER
+                  ? '総内容量は100,000,000以下で入力してください。'
+                  : '総内容量は0より大きい数値で入力してください。',
+              patch: null,
+            }
+          case 'invalid_unit_price':
+            return {
+              hasChanges,
+              previewUnitPrice,
+              canSave: false,
+              validationError:
+                '算出される単価が上限（100,000,000円）を超えています。税抜価格または総内容量を見直してください。',
+              patch: null,
+            }
+        }
+      }
+
+      if (!hasChanges) {
+        return {
+          hasChanges: false,
+          previewUnitPrice,
+          canSave: false,
+          validationError: null,
+          patch: null,
+        }
+      }
+
+      const preservePackBreakdown = !amountChanged && hasValidRecordPackBreakdown(record)
+
       return {
-        hasChanges,
+        hasChanges: true,
         previewUnitPrice,
-        canSave: hasChanges,
+        canSave: true,
         validationError: null,
-        patch: hasChanges ? built.record : null,
+        patch: {
+          brand_id: draft.brandId,
+          store_id: draft.storeId,
+          purchase_date: draft.purchaseDate,
+          price_without_tax: numeric.priceWithoutTax,
+          content_amount: numeric.totalContentAmount,
+          ...(preservePackBreakdown
+            ? {
+                unit_amount: record.unit_amount,
+                pack_count: record.pack_count,
+              }
+            : {}),
+          unit_price: numeric.roundedUnitPrice,
+        },
       }
     },
 
@@ -1004,17 +1121,17 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
       )
       if (!validated.ok) return validated
 
-      const { category, unitAmount, packCount, totalContentAmount } = validated
+      const {
+        category,
+        unitAmount,
+        packCount,
+        totalContentAmount,
+        unitMultiplier,
+        currentUnitPrice,
+        roundedUnitPrice,
+      } = validated
       const metric = input.metric ?? DEFAULT_COMPARISON_METRIC
       const now = input.now ?? new Date()
-
-      const unitMultiplier = totalContentAmount / category.baseUnitValue
-      const currentUnitPrice = input.priceWithoutTax / unitMultiplier
-      const roundedUnitPrice = roundUnitPrice(currentUnitPrice)
-      if (!Number.isFinite(roundedUnitPrice) || roundedUnitPrice < 0 || roundedUnitPrice > MAX_PURCHASE_NUMBER) {
-        return { ok: false, reason: 'invalid_unit_price' }
-      }
-
       const benchmarks = computeBenchmarks({ kind: 'brand', brandId: input.brandId }, now)
       const subMetrics: VerdictSubMetrics = {
         latest: benchmarks.latest,
@@ -1076,6 +1193,38 @@ export function createPriceBook(snapshot: HouseholdSnapshot): PriceBook {
       }
     },
 
-    buildPurchaseRecord,
+    buildPurchaseRecord(input: BuildPurchaseRecordInput): BuildPurchaseRecordResult {
+      const resolvedUnitAmount =
+        input.unitAmount !== undefined ? input.unitAmount : input.contentAmount
+      const validated = validateCalculationInputs(
+        input.itemId,
+        input.brandId,
+        input.priceWithoutTax,
+        resolvedUnitAmount,
+        input.packCount
+      )
+      if (!validated.ok) return validated
+
+      if (!storesById.has(input.storeId)) {
+        return { ok: false, reason: 'store_not_found' }
+      }
+      if (!isValidDateString(input.purchaseDate)) {
+        return { ok: false, reason: 'invalid_purchase_date' }
+      }
+
+      return {
+        ok: true,
+        record: {
+          brand_id: input.brandId,
+          store_id: input.storeId,
+          price_without_tax: input.priceWithoutTax,
+          content_amount: validated.totalContentAmount,
+          unit_amount: validated.unitAmount,
+          pack_count: validated.packCount,
+          unit_price: validated.roundedUnitPrice,
+          purchase_date: input.purchaseDate,
+        },
+      }
+    },
   }
 }

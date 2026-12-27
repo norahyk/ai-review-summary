@@ -37,6 +37,9 @@ describe('firebase error translation', () => {
     expect(translateFirestoreError({ code: 'unavailable' }, '世帯データの読み込み').message).toBe(
       '通信エラーにより世帯データの読み込みに失敗しました。接続状態を確認して再試行してください。'
     )
+    expect(translateFirestoreError({ code: 'not-found' }, '購入記録の更新').message).toBe(
+      '対象のデータが見つからないため購入記録の更新に失敗しました。最新の情報に更新してください。'
+    )
     expect(translateProfileUpdateError({ code: 'permission-denied' }, true).message).toBe(
       '指定された招待コード（世帯ID）が見つかりません。コードを確認してください。'
     )

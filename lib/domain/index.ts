@@ -20,18 +20,24 @@ export {
   type PackageTypeValue,
   type PurchaseRecord,
   type StoreDef,
+  type UpdatePurchaseRecordInput,
 } from './types'
 
 export {
   createHouseholdStore,
   createInMemoryHouseholdRepository,
+  normalizePurchaseRecordPayload,
+  PURCHASE_RECORD_NOT_FOUND_MESSAGE,
+  PurchaseRecordNotFoundError,
   type HouseholdCreateResult,
   type HouseholdDeleteResult,
+  type HouseholdMutationResult,
   type HouseholdRepository,
   type HouseholdStore,
   type HouseholdStoreOptions,
   type HouseholdStoreState,
   type InMemoryHouseholdRepository,
+  type NormalizedPurchaseRecordPayload,
 } from './household-store'
 
 export {
@@ -71,6 +77,9 @@ export {
   type PriceBenchmarks,
   type PriceBook,
   type PurchaseHistoryEntry,
+  type PurchaseRecordEditDraft,
+  type PurchaseRecordEditEvaluation,
+  type PurchaseRecordEditWorkspace,
   type PurchaseValidationError,
   type PurchaseVerdict,
   type RecordBenchmark,
