@@ -8,6 +8,7 @@ import {
   getDocs,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   updateDoc,
   where,
@@ -351,12 +352,19 @@ export function createFirestoreHouseholdRepository(
               unit_amount: deleteField(),
               pack_count: deleteField(),
             }
+        const ref = doc(db, 'households', householdId, 'purchase_records', recordId)
         try {
-          await updateDoc(
-            doc(db, 'households', householdId, 'purchase_records', recordId),
-            firestorePayload
-          )
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(ref)
+            if (!snap.exists()) {
+              throw new PurchaseRecordNotFoundError()
+            }
+            tx.update(ref, firestorePayload)
+          })
         } catch (error) {
+          if (error instanceof PurchaseRecordNotFoundError) {
+            throw error
+          }
           if (getFirebaseErrorCode(error) === 'not-found') {
             throw new PurchaseRecordNotFoundError()
           }
