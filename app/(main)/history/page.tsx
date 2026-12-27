@@ -25,7 +25,7 @@ export default function HistoryPage() {
                 </div>
                 <p className="font-bold">{entry.formattedBrandName}</p>
                 <p className="text-sm font-medium text-muted-foreground mt-0.5">
-                  {entry.storeName ?? '不明'} • {entry.contentAmount}{entry.unitSuffix}
+                  {entry.storeName ?? '不明'} • {entry.formattedQuantity}
                 </p>
               </div>
               <div className="text-right">

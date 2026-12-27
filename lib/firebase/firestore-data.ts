@@ -2,10 +2,12 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
   getDocs,
   orderBy,
   query,
   serverTimestamp,
+  updateDoc,
   where,
   writeBatch,
   type DocumentReference,
@@ -19,6 +21,7 @@ import {
   type HouseholdRepository,
   type HouseholdSnapshot,
   type Item,
+  type ItemPackSettingsPatch,
   type NewBrandInput,
   type NewItemInput,
   type NewPurchaseRecordInput,
@@ -34,6 +37,7 @@ export {
   PACKAGE_TYPES,
   type Brand,
   type Item,
+  type ItemPackSettingsPatch,
   type NewBrandInput,
   type NewItemInput,
   type NewPurchaseRecordInput,
@@ -64,6 +68,25 @@ async function deleteReferencesInBatches(db: Firestore, refs: DocumentReference[
   }
 }
 
+function normalizePackUnitLabel(label: unknown): string | null {
+  if (typeof label !== 'string') return null
+  const trimmed = label.trim()
+  return trimmed ? trimmed : null
+}
+
+function mapItemDoc(id: string, data: Record<string, unknown>): Item {
+  return {
+    id,
+    name: String(data.name ?? ''),
+    icon_name: typeof data.icon_name === 'string' ? data.icon_name : null,
+    location: typeof data.location === 'string' ? data.location : null,
+    base_unit_label: String(data.base_unit_label ?? ''),
+    base_unit_value: Number(data.base_unit_value ?? 1),
+    pack_input_enabled: data.pack_input_enabled === true,
+    pack_unit_label: normalizePackUnitLabel(data.pack_unit_label),
+  }
+}
+
 export function createFirestoreHouseholdRepository(
   dbOrGetter: Firestore | (() => Firestore)
 ): HouseholdRepository {
@@ -86,17 +109,7 @@ export function createFirestoreHouseholdRepository(
           getDocs(query(recordsRef, orderBy('purchase_date', 'desc'))),
         ])
 
-        const items: Item[] = itemsSnap.docs.map((d) => {
-          const data = d.data()
-          return {
-            id: d.id,
-            name: String(data.name ?? ''),
-            icon_name: data.icon_name ?? null,
-            location: data.location ?? null,
-            base_unit_label: String(data.base_unit_label ?? ''),
-            base_unit_value: Number(data.base_unit_value ?? 1),
-          }
-        })
+        const items: Item[] = itemsSnap.docs.map((d) => mapItemDoc(d.id, d.data()))
 
         const brands: Brand[] = brandsSnap.docs.map((d) => {
           const data = d.data()
@@ -118,12 +131,25 @@ export function createFirestoreHouseholdRepository(
 
         const records: PurchaseRecord[] = recordsSnap.docs.map((d) => {
           const data = d.data()
+          const hasValidBreakdown =
+            typeof data.unit_amount === 'number' &&
+            Number.isFinite(data.unit_amount) &&
+            data.unit_amount > 0 &&
+            typeof data.pack_count === 'number' &&
+            Number.isInteger(data.pack_count) &&
+            data.pack_count >= 1
           return {
             id: d.id,
             brand_id: String(data.brand_id ?? ''),
             store_id: String(data.store_id ?? ''),
             price_without_tax: Number(data.price_without_tax ?? 0),
             content_amount: Number(data.content_amount ?? 0),
+            ...(hasValidBreakdown
+              ? {
+                  unit_amount: data.unit_amount as number,
+                  pack_count: data.pack_count as number,
+                }
+              : {}),
             unit_price: Number(data.unit_price ?? 0),
             purchase_date: String(data.purchase_date ?? ''),
           }
@@ -139,12 +165,38 @@ export function createFirestoreHouseholdRepository(
         const payload = {
           name: input.name.trim(),
           icon_name: input.icon_name ?? null,
-          location: input.location ?? null,
+          location: normalizePackUnitLabel(input.location),
           base_unit_label: input.base_unit_label.trim(),
           base_unit_value: Number(input.base_unit_value),
+          pack_input_enabled: Boolean(input.pack_input_enabled),
+          pack_unit_label: normalizePackUnitLabel(input.pack_unit_label),
         }
         const ref = await addDoc(collection(db, 'households', householdId, 'items'), payload)
         return { id: ref.id, ...payload }
+      })
+    },
+
+    updateItem(householdId: string, itemId: string, patch: ItemPackSettingsPatch): Promise<Item> {
+      return withFirestoreError('カテゴリの更新', async () => {
+        const db = resolveDb()
+        const ref = doc(db, 'households', householdId, 'items', itemId)
+        const payload: {
+          location?: string | null
+          pack_input_enabled: boolean
+          pack_unit_label: string | null
+        } = {
+          ...(patch.location !== undefined
+            ? { location: normalizePackUnitLabel(patch.location) }
+            : {}),
+          pack_input_enabled: Boolean(patch.pack_input_enabled),
+          pack_unit_label: normalizePackUnitLabel(patch.pack_unit_label),
+        }
+        await updateDoc(ref, payload)
+        const snap = await getDoc(ref)
+        if (!snap.exists()) {
+          throw new Error('更新対象のカテゴリが見つかりませんでした。')
+        }
+        return mapItemDoc(snap.id, snap.data())
       })
     },
 
@@ -225,12 +277,20 @@ export function createFirestoreHouseholdRepository(
     createRecord(householdId: string, input: NewPurchaseRecordInput): Promise<PurchaseRecord> {
       return withFirestoreError('購入記録の保存', async () => {
         const db = resolveDb()
+        const hasBreakdown = input.unit_amount !== undefined && input.pack_count !== undefined
+        const breakdown = hasBreakdown
+          ? {
+              unit_amount: Number(input.unit_amount),
+              pack_count: Math.trunc(Number(input.pack_count)),
+            }
+          : {}
         const payload = {
           brand_id: input.brand_id,
           store_id: input.store_id,
           purchase_date: input.purchase_date,
           price_without_tax: Number(input.price_without_tax),
           content_amount: Number(input.content_amount),
+          ...breakdown,
           unit_price: Number(input.unit_price),
           created_at: serverTimestamp(),
         }
@@ -245,6 +305,7 @@ export function createFirestoreHouseholdRepository(
           purchase_date: payload.purchase_date,
           price_without_tax: payload.price_without_tax,
           content_amount: payload.content_amount,
+          ...breakdown,
           unit_price: payload.unit_price,
         }
       })

@@ -33,6 +33,8 @@ rules_version = '2';
 //   - location: string (optional/nullable, <= 50 chars) - Storage/usage location
 //   - base_unit_label: string (required, 1..30 chars) - Unit label (e.g., "ml", "枚")
 //   - base_unit_value: int|float (required, > 0 && <= 100000000) - Base unit amount
+//   - pack_input_enabled: bool (optional) - Enable 1-unit amount x pack count input (default false)
+//   - pack_unit_label: string (optional/nullable, <= 20 chars) - Pack unit label (e.g., "ロール", "箱")
 //
 // Subcollection: households/{householdId}/brands
 // Document ID: {brandId}
@@ -55,6 +57,8 @@ rules_version = '2';
 //   - price_without_tax: int|float (required, >= 0 && <= 100000000) - Pre-tax price
 //   - content_amount: int|float (required, > 0 && <= 100000000) - Package content size
 //   - unit_price: int|float (required, >= 0 && <= 100000000) - Calculated unit price
+//   - unit_amount: int|float (optional, > 0 && <= 100000000) - Content per single unit (must be paired with pack_count)
+//   - pack_count: int (optional, 1..10000) - Number of units per pack (must be paired with unit_amount)
 //   - created_at: timestamp (required, == request.time on create, immutable)
 //
 // ===============================================================
@@ -108,6 +112,11 @@ service cloud.firestore {
       return !(field in data) ||
         data[field] == null ||
         (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validate an optional boolean field (when present, must be bool)
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
     }
 
     // Validate a safe Firestore document ID reference (prevents path traversal)
@@ -180,7 +189,9 @@ service cloud.firestore {
           'icon_name',
           'location',
           'base_unit_label',
-          'base_unit_value'
+          'base_unit_value',
+          'pack_input_enabled',
+          'pack_unit_label'
         ]) &&
         hasRequiredFields(data, [
           'name',
@@ -191,7 +202,9 @@ service cloud.firestore {
         isValidOptionalNullableString(data, 'icon_name', 50) &&
         isValidOptionalNullableString(data, 'location', 50) &&
         isValidNonEmptyString(data.base_unit_label, 30) &&
-        isPositiveNumber(data.base_unit_value);
+        isPositiveNumber(data.base_unit_value) &&
+        isValidOptionalBool(data, 'pack_input_enabled') &&
+        isValidOptionalNullableString(data, 'pack_unit_label', 20);
     }
 
     function isValidPackageType(data) {
@@ -214,6 +227,17 @@ service cloud.firestore {
         isValidNonEmptyString(data.name, 100);
     }
 
+    function isValidPackBreakdown(data) {
+      return (!('unit_amount' in data) && !('pack_count' in data)) ||
+        (('unit_amount' in data) &&
+          ('pack_count' in data) &&
+          isPositiveNumber(data.unit_amount) &&
+          data.pack_count is int &&
+          data.pack_count >= 1 &&
+          data.pack_count <= 10000 &&
+          math.abs(data.content_amount - (data.unit_amount * data.pack_count)) <= 0.01);
+    }
+
     function isValidPurchaseRecord(data) {
       return hasOnlyAllowedFields(data, [
           'brand_id',
@@ -222,6 +246,8 @@ service cloud.firestore {
           'price_without_tax',
           'content_amount',
           'unit_price',
+          'unit_amount',
+          'pack_count',
           'created_at'
         ]) &&
         hasRequiredFields(data, [
@@ -239,6 +265,7 @@ service cloud.firestore {
         isNonNegativeNumber(data.price_without_tax) &&
         isPositiveNumber(data.content_amount) &&
         isNonNegativeNumber(data.unit_price) &&
+        isValidPackBreakdown(data) &&
         data.created_at is timestamp;
     }
 
