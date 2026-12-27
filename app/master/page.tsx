@@ -1,22 +1,24 @@
 'use client'
 
 import { useState } from 'react'
-import { AuthGuard, useAuth } from '@/app/providers/auth-provider'
-import { useMasterData } from '@/app/hooks/use-master-data'
-import { Loader2, Plus, ArrowLeft, Trash2 } from 'lucide-react'
+import { AuthGuard } from '@/components/auth/auth-guard'
+import { useHouseholdData } from '@/app/providers/household-data-provider'
+import { HouseholdDataGate } from '@/components/layout/household-data-gate'
+import { AlertCircle, Loader2, Plus, ArrowLeft, Trash2 } from 'lucide-react'
 import Link from 'next/link'
 
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 function MasterDataContent() {
-  const { items, brands, stores, loading, addItem, deleteItem, addStore, deleteStore, addBrand, deleteBrand } = useMasterData()
-  const { householdId } = useAuth()
+  const { items, brands, stores, loading, addItem, deleteItem, addStore, deleteStore, addBrand, deleteBrand } =
+    useHouseholdData()
 
-  const [activeTab, setActiveTab] = useState("item")
+  const [activeTab, setActiveTab] = useState('item')
+  const [actionError, setActionError] = useState<string | null>(null)
   const [newItemName, setNewItemName] = useState('')
   const [newItemBaseUnitLabel, setNewItemBaseUnitLabel] = useState('100ml')
   const [newItemBaseUnitValue, setNewItemBaseUnitValue] = useState('100')
@@ -26,48 +28,68 @@ function MasterDataContent() {
 
   const handleAddItem = async () => {
     const parsedValue = parseFloat(newItemBaseUnitValue)
-    if (!newItemName.trim() || !householdId || !newItemBaseUnitLabel.trim() || !Number.isFinite(parsedValue) || parsedValue <= 0) return
-    const created = await addItem({
+    if (!newItemName.trim() || !newItemBaseUnitLabel.trim() || !Number.isFinite(parsedValue) || parsedValue <= 0) {
+      return
+    }
+    setActionError(null)
+    const result = await addItem({
       name: newItemName.trim(),
       base_unit_label: newItemBaseUnitLabel.trim(),
       base_unit_value: parsedValue,
     })
-    if (created) {
-      setNewItemName('')
+    if (!result.ok) {
+      setActionError(result.error)
+      return
     }
+    setNewItemName('')
   }
 
   const handleDeleteItem = async (id: string) => {
-    if (confirm('削除しますか？紐づくブランドや履歴も削除されます。')) {
-      await deleteItem(id)
+    if (!confirm('削除しますか？紐づくブランドや購入記録も削除されます。')) return
+    setActionError(null)
+    const result = await deleteItem(id)
+    if (!result.ok) {
+      setActionError(result.error)
     }
   }
 
   const handleAddStore = async () => {
-    if (!newStoreName.trim() || !householdId) return
-    const created = await addStore({ name: newStoreName.trim() })
-    if (created) {
-      setNewStoreName('')
+    if (!newStoreName.trim()) return
+    setActionError(null)
+    const result = await addStore({ name: newStoreName.trim() })
+    if (!result.ok) {
+      setActionError(result.error)
+      return
     }
+    setNewStoreName('')
   }
 
   const handleDeleteStore = async (id: string) => {
-    if (confirm('削除しますか？紐づく履歴も削除されます。')) {
-      await deleteStore(id)
+    if (!confirm('削除しますか？紐づく購入記録も削除されます。')) return
+    setActionError(null)
+    const result = await deleteStore(id)
+    if (!result.ok) {
+      setActionError(result.error)
     }
   }
 
   const handleAddBrand = async () => {
     if (!newBrandName.trim() || !selectedItemIdForBrand) return
-    const created = await addBrand({ name: newBrandName.trim(), item_id: selectedItemIdForBrand })
-    if (created) {
-      setNewBrandName('')
+    setActionError(null)
+    const result = await addBrand({ name: newBrandName.trim(), item_id: selectedItemIdForBrand })
+    if (!result.ok) {
+      setActionError(result.error)
+      return
     }
+    setNewBrandName('')
   }
 
   const handleDeleteBrand = async (id: string) => {
-    if (confirm('削除しますか？紐づく履歴も削除されます。')) {
-      await deleteBrand(id)
+    if (!confirm('削除しますか？紐づく購入記録も削除されます。')) return
+    setActionError(null)
+    const result = await deleteBrand(id)
+    if (!result.ok) {
+      setActionError(result.error)
     }
   }
 
@@ -91,103 +113,112 @@ function MasterDataContent() {
       </header>
 
       <main className="p-5 max-w-lg mx-auto w-full space-y-6">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="item">カテゴリ</TabsTrigger>
-            <TabsTrigger value="brand">ブランド</TabsTrigger>
-            <TabsTrigger value="store">店舗</TabsTrigger>
-          </TabsList>
+        <HouseholdDataGate>
+          {actionError && (
+            <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{actionError}</span>
+            </div>
+          )}
 
-          {/* ======================= Item Tab ======================= */}
-          <TabsContent value="item" className="space-y-4 pt-4">
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">カテゴリ (Item) 追加</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100ml'); setNewItemBaseUnitValue('100'); }}>100ml</Button>
-                  <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100g'); setNewItemBaseUnitValue('100'); }}>100g</Button>
-                  <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('1個'); setNewItemBaseUnitValue('1'); }}>1個</Button>
-                  <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('10m'); setNewItemBaseUnitValue('10'); }}>10m</Button>
-                </div>
-                <div className="flex gap-2">
-                  <Input placeholder="カテゴリ名" value={newItemName} onChange={e => setNewItemName(e.target.value)} className="flex-1" />
-                  <Input placeholder="単位" value={newItemBaseUnitLabel} onChange={e => setNewItemBaseUnitLabel(e.target.value)} className="w-20" />
-                  <Input type="number" placeholder="基準値" value={newItemBaseUnitValue} onChange={e => setNewItemBaseUnitValue(e.target.value)} className="w-20" />
-                  <Button onClick={handleAddItem}><Plus className="w-4 h-4" /></Button>
-                </div>
-              </CardContent>
-            </Card>
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="item">カテゴリ</TabsTrigger>
+              <TabsTrigger value="brand">ブランド</TabsTrigger>
+              <TabsTrigger value="store">店舗</TabsTrigger>
+            </TabsList>
 
-            <div className="space-y-2">
-              {items.map(item => (
-                <div key={item.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
-                  <div>
-                    <span className="font-medium">{item.name}</span>
-                    <span className="text-xs text-muted-foreground ml-2">({item.base_unit_label} / 基準値: {item.base_unit_value})</span>
+            {/* ======================= Item Tab ======================= */}
+            <TabsContent value="item" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base">カテゴリ追加</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100ml'); setNewItemBaseUnitValue('100') }}>100ml</Button>
+                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100g'); setNewItemBaseUnitValue('100') }}>100g</Button>
+                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('1個'); setNewItemBaseUnitValue('1') }}>1個</Button>
+                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('10m'); setNewItemBaseUnitValue('10') }}>10m</Button>
                   </div>
-                  <Button variant="ghost" size="icon" onClick={() => handleDeleteItem(item.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
-                </div>
-              ))}
-            </div>
-          </TabsContent>
-
-          {/* ======================= Brand Tab ======================= */}
-          <TabsContent value="brand" className="space-y-4 pt-4">
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">ブランド (Brand) 追加</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <Select value={selectedItemIdForBrand} onValueChange={(val) => setSelectedItemIdForBrand(val as string)} items={items.map(i => ({ value: i.id, label: i.name }))}>
-                  <SelectTrigger><SelectValue placeholder="属するカテゴリを選択" /></SelectTrigger>
-                  <SelectContent>
-                    {items.map(i => <SelectItem key={i.id} value={i.id}>{i.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                <div className="flex gap-2">
-                  <Input placeholder="キュキュット" value={newBrandName} onChange={e => setNewBrandName(e.target.value)} />
-                  <Button onClick={handleAddBrand} disabled={!selectedItemIdForBrand}><Plus className="w-4 h-4" /></Button>
-                </div>
-              </CardContent>
-            </Card>
-
-            <div className="space-y-2">
-              {brands.map(brand => (
-                <div key={brand.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
-                  <div>
-                    <div className="text-xs text-muted-foreground">{items.find(i => i.id === brand.item_id)?.name}</div>
-                    <span className="font-medium">{brand.name}</span>
+                  <div className="flex gap-2">
+                    <Input placeholder="カテゴリ名" value={newItemName} onChange={(e) => setNewItemName(e.target.value)} className="flex-1" />
+                    <Input placeholder="単位" value={newItemBaseUnitLabel} onChange={(e) => setNewItemBaseUnitLabel(e.target.value)} className="w-20" />
+                    <Input type="number" placeholder="基準値" value={newItemBaseUnitValue} onChange={(e) => setNewItemBaseUnitValue(e.target.value)} className="w-20" />
+                    <Button onClick={handleAddItem}><Plus className="w-4 h-4" /></Button>
                   </div>
-                  <Button variant="ghost" size="icon" onClick={() => handleDeleteBrand(brand.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
-                </div>
-              ))}
-            </div>
-          </TabsContent>
+                </CardContent>
+              </Card>
 
-          {/* ======================= Store Tab ======================= */}
-          <TabsContent value="store" className="space-y-4 pt-4">
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">店舗 (Store) 追加</CardTitle>
-              </CardHeader>
-              <CardContent className="flex gap-2">
-                <Input placeholder="コスモス" value={newStoreName} onChange={e => setNewStoreName(e.target.value)} />
-                <Button onClick={handleAddStore}><Plus className="w-4 h-4" /></Button>
-              </CardContent>
-            </Card>
+              <div className="space-y-2">
+                {items.map((item) => (
+                  <div key={item.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
+                    <div>
+                      <span className="font-medium">{item.name}</span>
+                      <span className="text-xs text-muted-foreground ml-2">({item.base_unit_label} / 基準値: {item.base_unit_value})</span>
+                    </div>
+                    <Button variant="ghost" size="icon" onClick={() => handleDeleteItem(item.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
+                  </div>
+                ))}
+              </div>
+            </TabsContent>
 
-            <div className="space-y-2">
-              {stores.map(store => (
-                <div key={store.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
-                  <span className="font-medium">{store.name}</span>
-                  <Button variant="ghost" size="icon" onClick={() => handleDeleteStore(store.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
-                </div>
-              ))}
-            </div>
-          </TabsContent>
-        </Tabs>
+            {/* ======================= Brand Tab ======================= */}
+            <TabsContent value="brand" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base">ブランド追加</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <Select value={selectedItemIdForBrand} onValueChange={(val) => setSelectedItemIdForBrand(val as string)} items={items.map((i) => ({ value: i.id, label: i.name }))}>
+                    <SelectTrigger><SelectValue placeholder="属するカテゴリを選択" /></SelectTrigger>
+                    <SelectContent>
+                      {items.map((i) => <SelectItem key={i.id} value={i.id}>{i.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <div className="flex gap-2">
+                    <Input placeholder="キュキュット" value={newBrandName} onChange={(e) => setNewBrandName(e.target.value)} />
+                    <Button onClick={handleAddBrand} disabled={!selectedItemIdForBrand}><Plus className="w-4 h-4" /></Button>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="space-y-2">
+                {brands.map((brand) => (
+                  <div key={brand.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
+                    <div>
+                      <div className="text-xs text-muted-foreground">{items.find((i) => i.id === brand.item_id)?.name}</div>
+                      <span className="font-medium">{brand.name}</span>
+                    </div>
+                    <Button variant="ghost" size="icon" onClick={() => handleDeleteBrand(brand.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
+                  </div>
+                ))}
+              </div>
+            </TabsContent>
+
+            {/* ======================= Store Tab ======================= */}
+            <TabsContent value="store" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base">店舗追加</CardTitle>
+                </CardHeader>
+                <CardContent className="flex gap-2">
+                  <Input placeholder="コスモス" value={newStoreName} onChange={(e) => setNewStoreName(e.target.value)} />
+                  <Button onClick={handleAddStore}><Plus className="w-4 h-4" /></Button>
+                </CardContent>
+              </Card>
+
+              <div className="space-y-2">
+                {stores.map((store) => (
+                  <div key={store.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
+                    <span className="font-medium">{store.name}</span>
+                    <Button variant="ghost" size="icon" onClick={() => handleDeleteStore(store.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
+                  </div>
+                ))}
+              </div>
+            </TabsContent>
+          </Tabs>
+        </HouseholdDataGate>
       </main>
     </div>
   )

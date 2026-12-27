@@ -1,5 +1,5 @@
 import AccountForm from './account-form'
-import { AuthGuard } from '@/app/providers/auth-provider'
+import { AuthGuard } from '@/components/auth/auth-guard'
 import { ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 
@@ -20,7 +20,7 @@ export default function Account() {
                 アカウント設定
               </h1>
               <p className="text-xs text-slate-500 mt-1">
-                プロフィール情報や共有グループ（招待コード）の設定
+                プロフィール情報や世帯（招待コード）の設定
               </p>
             </div>
 
