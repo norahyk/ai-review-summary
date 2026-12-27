@@ -1,0 +1,16 @@
+{
+  "block-secret-files": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$HOME/.bun/bin:$PATH\" bun ./hooks/block-secrets.ts",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
