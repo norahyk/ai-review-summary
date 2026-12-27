@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   createHouseholdStore,
   createInMemoryHouseholdRepository,
+  PurchaseRecordNotFoundError,
   type HouseholdRepository,
   type HouseholdSnapshot,
 } from '../index'
@@ -334,5 +335,322 @@ describe('HouseholdStore mutations, cascade deletes & PriceBook sync', () => {
       error: '購入記録の保存に失敗しました。',
     })
     expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(beforeRecords)
+  })
+
+  it('updates and deletes purchase records immutably, preserves purchase_date descending order, and syncs PriceBook benchmarks and search immediately', async () => {
+    const repo = createInMemoryHouseholdRepository({
+      'hh-a': {
+        ...SEED_HOUSEHOLD_A,
+        brands: [
+          ...(SEED_HOUSEHOLD_A.brands ?? []),
+          {
+            id: 'brand-cucute-bottle',
+            item_id: 'item-detergent',
+            name: 'キュキュット',
+            package_type: 'bottle',
+          },
+        ],
+        records: [
+          ...(SEED_HOUSEHOLD_A.records ?? []),
+          {
+            id: 'rec-detergent-2',
+            brand_id: 'brand-cucute',
+            store_id: 'store-tsuruha',
+            price_without_tax: 210,
+            content_amount: 700,
+            unit_price: 30,
+            purchase_date: '2026-10-01',
+          },
+        ],
+      },
+    })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    const beforeRecordsRef = store.getState().snapshot.records
+
+    // Update rec-detergent-1 with a newer purchase_date (moves to top), different brand, store, and lower unit_price
+    const updateRes = await store.updateRecord('rec-detergent-1', {
+      brand_id: 'brand-cucute-bottle',
+      store_id: 'store-tsuruha',
+      price_without_tax: 150,
+      content_amount: 500,
+      unit_price: 30,
+      purchase_date: '2026-12-20',
+    })
+    expect(updateRes).toEqual({
+      ok: true,
+      data: {
+        id: 'rec-detergent-1',
+        brand_id: 'brand-cucute-bottle',
+        store_id: 'store-tsuruha',
+        price_without_tax: 150,
+        content_amount: 500,
+        unit_price: 30,
+        purchase_date: '2026-12-20',
+      },
+    })
+
+    // Snapshot records array is replaced immutably and re-sorted by purchase_date desc
+    expect(store.getState().snapshot.records).not.toBe(beforeRecordsRef)
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual([
+      'rec-detergent-1',
+      'rec-shampoo-1',
+      'rec-detergent-2',
+    ])
+    expect(repo.getStoredSnapshot('hh-a').records.find((r) => r.id === 'rec-detergent-1')).toEqual(
+      updateRes.ok ? updateRes.data : undefined
+    )
+
+    // PriceBook reflects update immediately in history, category workspace benchmarks, and brand search
+    const historyAfterUpdate = store.getState().priceBook.listPurchaseHistory()
+    expect(historyAfterUpdate[0]).toMatchObject({
+      id: 'rec-detergent-1',
+      formattedBrandName: 'キュキュット (本体)',
+      storeName: 'ツルハ',
+      priceWithoutTax: 150,
+      contentAmount: 500,
+      unitPrice: 30,
+      purchaseDate: '2026-12-20',
+    })
+
+    const detergentWs = store.getState().priceBook.getCategoryWorkspace('item-detergent', {
+      brandId: 'brand-cucute-bottle',
+      now: new Date(2026, 11, 27),
+    })!
+    expect(detergentWs.benchmarks.latest?.unitPrice).toBe(30)
+    expect(detergentWs.benchmarks.avg3).toEqual({ unitPrice: 30, sampleCount: 1 })
+    expect(detergentWs.benchmarks.min1y?.unitPrice).toBe(30)
+
+    const searchBottle = store.getState().priceBook.searchBrands('本体')
+    expect(searchBottle[0]).toMatchObject({
+      brandId: 'brand-cucute-bottle',
+      latestUnitPrice: 30,
+      latestPurchaseDate: '2026-12-20',
+    })
+
+    // Delete rec-detergent-1 -> removed from snapshot, repository, history, benchmarks, and search
+    const deleteRes = await store.deleteRecord('rec-detergent-1')
+    expect(deleteRes).toEqual({ ok: true })
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual([
+      'rec-shampoo-1',
+      'rec-detergent-2',
+    ])
+    expect(
+      repo.getStoredSnapshot('hh-a').records.some((r) => r.id === 'rec-detergent-1')
+    ).toBe(false)
+    expect(store.getState().priceBook.listPurchaseHistory().map((h) => h.id)).toEqual([
+      'rec-shampoo-1',
+      'rec-detergent-2',
+    ])
+    const bottleWsAfterDelete = store.getState().priceBook.getCategoryWorkspace('item-detergent', {
+      brandId: 'brand-cucute-bottle',
+    })!
+    expect(bottleWsAfterDelete.benchmarks.recordCount).toBe(0)
+    expect(bottleWsAfterDelete.benchmarks.latest).toBeNull()
+    expect(store.getState().priceBook.searchBrands('本体')[0].latestUnitPrice).toBeNull()
+  })
+
+  it('preserves local state when updateRecord or deleteRecord fails or is called while unauthenticated', async () => {
+    const baseRepo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      async updateRecord() {
+        throw new Error('通信エラーにより購入記録の更新に失敗しました。')
+      },
+      async deleteRecord() {
+        throw new Error('通信エラーにより購入記録の削除に失敗しました。')
+      },
+    }
+
+    const store = createHouseholdStore(repo)
+    expect(
+      await store.updateRecord('rec-detergent-1', {
+        brand_id: 'brand-cucute',
+        store_id: 'store-cosmos',
+        price_without_tax: 250,
+        content_amount: 700,
+        unit_price: 35.7,
+        purchase_date: '2026-11-01',
+      })
+    ).toMatchObject({ ok: false })
+    expect(await store.deleteRecord('rec-detergent-1')).toMatchObject({ ok: false })
+
+    await store.syncAuth(false, 'hh-a')
+    const beforeSnapshot = store.getState().snapshot
+
+    const updateFail = await store.updateRecord('rec-detergent-1', {
+      brand_id: 'brand-cucute',
+      store_id: 'store-cosmos',
+      price_without_tax: 250,
+      content_amount: 700,
+      unit_price: 35.7,
+      purchase_date: '2026-11-01',
+    })
+    expect(updateFail).toEqual({
+      ok: false,
+      error: '通信エラーにより購入記録の更新に失敗しました。',
+    })
+    expect(store.getState().snapshot).toBe(beforeSnapshot)
+
+    const deleteFail = await store.deleteRecord('rec-detergent-1')
+    expect(deleteFail).toEqual({
+      ok: false,
+      error: '通信エラーにより購入記録の削除に失敗しました。',
+    })
+    expect(store.getState().snapshot).toBe(beforeSnapshot)
+  })
+
+  it('refetches and reconciles state when updateRecord hits PurchaseRecordNotFoundError from a concurrent delete', async () => {
+    const baseRepo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    let fetchCount = 0
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      async fetchSnapshot(hid) {
+        fetchCount += 1
+        return baseRepo.fetchSnapshot(hid)
+      },
+    }
+
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+    expect(fetchCount).toBe(1)
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual([
+      'rec-shampoo-1',
+      'rec-detergent-1',
+    ])
+
+    // Simulate another device deleting rec-detergent-1 directly in backend
+    await baseRepo.deleteRecord('hh-a', 'rec-detergent-1')
+
+    const updateRes = await store.updateRecord('rec-detergent-1', {
+      brand_id: 'brand-cucute',
+      store_id: 'store-cosmos',
+      price_without_tax: 260,
+      content_amount: 700,
+      unit_price: 37.1,
+      purchase_date: '2026-11-01',
+    })
+
+    expect(updateRes).toEqual({
+      ok: false,
+      error: new PurchaseRecordNotFoundError().message,
+    })
+    // Automatic refetch reconciled snapshot & PriceBook
+    expect(fetchCount).toBe(2)
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(['rec-shampoo-1'])
+    expect(store.getState().priceBook.listPurchaseHistory().map((h) => h.id)).toEqual([
+      'rec-shampoo-1',
+    ])
+  })
+
+  it('ignores stale updateRecord and deleteRecord results and skips refetch when switching households or signing out mid-flight', async () => {
+    const deferredUpdate = createDeferred<void>()
+    const deferredNotFoundUpdate = createDeferred<void>()
+    const deferredDelete = createDeferred<void>()
+
+    const baseRepo = createInMemoryHouseholdRepository({
+      'hh-a': SEED_HOUSEHOLD_A,
+      'hh-b': {
+        items: [
+          {
+            id: 'item-b',
+            name: '洗濯洗剤',
+            location: 'ランドリー',
+            base_unit_label: '100g',
+            base_unit_value: 100,
+          },
+        ],
+        brands: [{ id: 'brand-b', item_id: 'item-b', name: 'アタック', package_type: 'bottle' }],
+        stores: [{ id: 'store-b', name: 'イオン' }],
+        records: [
+          {
+            id: 'rec-b-1',
+            brand_id: 'brand-b',
+            store_id: 'store-b',
+            price_without_tax: 300,
+            content_amount: 600,
+            unit_price: 50,
+            purchase_date: '2026-12-05',
+          },
+        ],
+      },
+    })
+
+    let fetchCountForA = 0
+    let updateMode: 'ok' | 'not-found' = 'ok'
+    const repo: HouseholdRepository = {
+      ...baseRepo,
+      fetchSnapshot(hid) {
+        if (hid === 'hh-a') fetchCountForA += 1
+        return baseRepo.fetchSnapshot(hid)
+      },
+      async updateRecord(hid, recordId, input) {
+        if (hid === 'hh-a') {
+          if (updateMode === 'ok') {
+            await deferredUpdate.promise
+          } else {
+            await deferredNotFoundUpdate.promise
+            throw new PurchaseRecordNotFoundError()
+          }
+        }
+        return baseRepo.updateRecord(hid, recordId, input)
+      },
+      async deleteRecord(hid, recordId) {
+        if (hid === 'hh-a') {
+          await deferredDelete.promise
+        }
+        return baseRepo.deleteRecord(hid, recordId)
+      },
+    }
+
+    const store = createHouseholdStore(repo)
+
+    // 1. Stale updateRecord resolving after switching to hh-b
+    await store.syncAuth(false, 'hh-a')
+    const staleUpdatePromise = store.updateRecord('rec-detergent-1', {
+      brand_id: 'brand-cucute',
+      store_id: 'store-cosmos',
+      price_without_tax: 260,
+      content_amount: 700,
+      unit_price: 37.1,
+      purchase_date: '2026-12-25',
+    })
+    await store.syncAuth(false, 'hh-b')
+    deferredUpdate.resolve()
+    const staleUpdateRes = await staleUpdatePromise
+    expect(staleUpdateRes.ok).toBe(false)
+    expect(store.getState().householdId).toBe('hh-b')
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(['rec-b-1'])
+
+    // 2. Stale updateRecord rejecting with PurchaseRecordNotFoundError after sign-out must NOT trigger refetch
+    await store.syncAuth(false, 'hh-a')
+    const fetchCountBefore = fetchCountForA
+    updateMode = 'not-found'
+    const staleNotFoundPromise = store.updateRecord('rec-detergent-1', {
+      brand_id: 'brand-cucute',
+      store_id: 'store-cosmos',
+      price_without_tax: 260,
+      content_amount: 700,
+      unit_price: 37.1,
+      purchase_date: '2026-12-25',
+    })
+    await store.syncAuth(false, null)
+    deferredNotFoundUpdate.resolve()
+    const staleNotFoundRes = await staleNotFoundPromise
+    expect(staleNotFoundRes.ok).toBe(false)
+    expect(fetchCountForA).toBe(fetchCountBefore)
+    expect(store.getState().householdId).toBeNull()
+    expect(store.getState().snapshot.records).toEqual([])
+
+    // 3. Stale deleteRecord resolving after switching to hh-b must NOT affect hh-b
+    await store.syncAuth(false, 'hh-a')
+    const staleDeletePromise = store.deleteRecord('rec-shampoo-1')
+    await store.syncAuth(false, 'hh-b')
+    deferredDelete.resolve()
+    const staleDeleteRes = await staleDeletePromise
+    expect(staleDeleteRes.ok).toBe(false)
+    expect(store.getState().householdId).toBe('hh-b')
+    expect(store.getState().snapshot.records.map((r) => r.id)).toEqual(['rec-b-1'])
   })
 })

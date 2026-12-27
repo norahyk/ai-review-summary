@@ -9,7 +9,19 @@ import type {
   NewStoreInput,
   PurchaseRecord,
   StoreDef,
+  UpdatePurchaseRecordInput,
 } from './types'
+
+export const PURCHASE_RECORD_NOT_FOUND_MESSAGE =
+  'この購入記録はすでに別の端末などで削除されています。最新の情報に更新しました。'
+
+export class PurchaseRecordNotFoundError extends Error {
+  constructor(message = PURCHASE_RECORD_NOT_FOUND_MESSAGE) {
+    super(message)
+    this.name = 'PurchaseRecordNotFoundError'
+    Object.setPrototypeOf(this, new.target.prototype)
+  }
+}
 
 export interface HouseholdRepository {
   fetchSnapshot(householdId: string): Promise<HouseholdSnapshot>
@@ -20,6 +32,12 @@ export interface HouseholdRepository {
   createStore(householdId: string, input: NewStoreInput): Promise<StoreDef>
   deleteStoreCascade(householdId: string, storeId: string): Promise<void>
   createRecord(householdId: string, input: NewPurchaseRecordInput): Promise<PurchaseRecord>
+  updateRecord(
+    householdId: string,
+    recordId: string,
+    input: UpdatePurchaseRecordInput
+  ): Promise<PurchaseRecord>
+  deleteRecord(householdId: string, recordId: string): Promise<void>
 }
 
 export type HouseholdCreateResult<T> =
@@ -54,6 +72,11 @@ export interface HouseholdStore {
   addStore(input: NewStoreInput): Promise<HouseholdCreateResult<StoreDef>>
   deleteStore(storeId: string): Promise<HouseholdDeleteResult>
   addRecord(input: NewPurchaseRecordInput): Promise<HouseholdCreateResult<PurchaseRecord>>
+  updateRecord(
+    recordId: string,
+    input: UpdatePurchaseRecordInput
+  ): Promise<HouseholdCreateResult<PurchaseRecord>>
+  deleteRecord(recordId: string): Promise<HouseholdDeleteResult>
 }
 
 const EMPTY_SNAPSHOT: HouseholdSnapshot = {
@@ -139,6 +162,25 @@ function applyAddRecord(snapshot: HouseholdSnapshot, record: PurchaseRecord): Ho
   return {
     ...snapshot,
     records: [record, ...snapshot.records].sort(comparePurchaseDateDesc),
+  }
+}
+
+function applyUpdateRecord(
+  snapshot: HouseholdSnapshot,
+  record: PurchaseRecord
+): HouseholdSnapshot {
+  return {
+    ...snapshot,
+    records: snapshot.records
+      .map((r) => (r.id === record.id ? record : r))
+      .sort(comparePurchaseDateDesc),
+  }
+}
+
+function applyDeleteRecord(snapshot: HouseholdSnapshot, recordId: string): HouseholdSnapshot {
+  return {
+    ...snapshot,
+    records: snapshot.records.filter((r) => r.id !== recordId),
   }
 }
 
@@ -275,6 +317,9 @@ export function createHouseholdStore(
       applySnapshotTransition(apply)
       return { ok: true }
     } catch (error) {
+      if (sessionVersion !== capturedSession) {
+        return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
+      }
       return { ok: false, error: extractErrorMessage(error, fallbackError) }
     }
   }
@@ -389,6 +434,49 @@ export function createHouseholdStore(
         applyAddRecord
       )
     },
+
+    async updateRecord(recordId: string, input: UpdatePurchaseRecordInput) {
+      const targetHouseholdId = state.householdId
+      if (!targetHouseholdId) {
+        return { ok: false, error: NO_HOUSEHOLD_ERROR }
+      }
+      const capturedSession = sessionVersion
+
+      try {
+        const updated = await repository.updateRecord(targetHouseholdId, recordId, input)
+        if (sessionVersion !== capturedSession) {
+          return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
+        }
+        applySnapshotTransition((current) => applyUpdateRecord(current, updated))
+        return { ok: true, data: updated }
+      } catch (error) {
+        if (sessionVersion !== capturedSession) {
+          return { ok: false, error: HOUSEHOLD_SWITCHED_ERROR }
+        }
+        if (error instanceof PurchaseRecordNotFoundError) {
+          await loadHousehold(targetHouseholdId)
+          return {
+            ok: false,
+            error: extractErrorMessage(error, PURCHASE_RECORD_NOT_FOUND_MESSAGE),
+          }
+        }
+        return {
+          ok: false,
+          error: extractErrorMessage(
+            error,
+            '購入記録の更新に失敗しました。通信状況や入力内容を確認して再度お試しください。'
+          ),
+        }
+      }
+    },
+
+    deleteRecord(recordId: string) {
+      return runDelete(
+        '購入記録の削除に失敗しました。通信状況を確認して再度お試しください。',
+        (hid) => repository.deleteRecord(hid, recordId),
+        (snapshot) => applyDeleteRecord(snapshot, recordId)
+      )
+    },
   }
 }
 
@@ -492,6 +580,32 @@ export function createInMemoryHouseholdRepository(
       }
       households.set(householdId, applyAddRecord(getOrCreate(householdId), created))
       return { ...created }
+    },
+
+    async updateRecord(
+      householdId: string,
+      recordId: string,
+      input: UpdatePurchaseRecordInput
+    ) {
+      const current = getOrCreate(householdId)
+      if (!current.records.some((r) => r.id === recordId)) {
+        throw new PurchaseRecordNotFoundError()
+      }
+      const updated: PurchaseRecord = {
+        id: recordId,
+        brand_id: input.brand_id,
+        store_id: input.store_id,
+        price_without_tax: Number(input.price_without_tax),
+        content_amount: Number(input.content_amount),
+        unit_price: Number(input.unit_price),
+        purchase_date: input.purchase_date,
+      }
+      households.set(householdId, applyUpdateRecord(current, updated))
+      return { ...updated }
+    },
+
+    async deleteRecord(householdId: string, recordId: string) {
+      households.set(householdId, applyDeleteRecord(getOrCreate(householdId), recordId))
     },
   }
 }

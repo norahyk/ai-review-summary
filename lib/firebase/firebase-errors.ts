@@ -43,6 +43,8 @@ export function translateFirestoreError(error: unknown, actionLabel: string): Er
     case 'unavailable':
     case 'deadline-exceeded':
       return new Error(`通信エラーにより${actionLabel}に失敗しました。接続状態を確認して再試行してください。`)
+    case 'not-found':
+      return new Error(`対象のデータが見つからないため${actionLabel}に失敗しました。最新の情報に更新してください。`)
     default:
       return new Error(`${actionLabel}に失敗しました。通信状況を確認して再度お試しください。`)
   }

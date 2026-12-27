@@ -1,20 +1,23 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   orderBy,
   query,
   serverTimestamp,
+  updateDoc,
   where,
   writeBatch,
   type DocumentReference,
   type Firestore,
 } from 'firebase/firestore'
-import { translateFirestoreError } from '@/lib/firebase/firebase-errors'
+import { getFirebaseErrorCode, translateFirestoreError } from '@/lib/firebase/firebase-errors'
 import {
   isPackageTypeValue,
   PACKAGE_TYPES,
+  PurchaseRecordNotFoundError,
   type Brand,
   type HouseholdRepository,
   type HouseholdSnapshot,
@@ -27,6 +30,7 @@ import {
   type PackageTypeValue,
   type PurchaseRecord,
   type StoreDef,
+  type UpdatePurchaseRecordInput,
 } from '@/lib/domain'
 
 export {
@@ -42,6 +46,7 @@ export {
   type PackageTypeValue,
   type PurchaseRecord,
   type StoreDef,
+  type UpdatePurchaseRecordInput,
 }
 
 export const FIRESTORE_BATCH_LIMIT = 450
@@ -50,6 +55,9 @@ async function withFirestoreError<T>(actionLabel: string, fn: () => Promise<T>):
   try {
     return await fn()
   } catch (error) {
+    if (error instanceof PurchaseRecordNotFoundError) {
+      throw error
+    }
     console.error(`Firestore error (${actionLabel}):`, error)
     throw translateFirestoreError(error, actionLabel)
   }
@@ -247,6 +255,46 @@ export function createFirestoreHouseholdRepository(
           content_amount: payload.content_amount,
           unit_price: payload.unit_price,
         }
+      })
+    },
+
+    updateRecord(
+      householdId: string,
+      recordId: string,
+      input: UpdatePurchaseRecordInput
+    ): Promise<PurchaseRecord> {
+      return withFirestoreError('購入記録の更新', async () => {
+        const db = resolveDb()
+        const payload = {
+          brand_id: input.brand_id,
+          store_id: input.store_id,
+          purchase_date: input.purchase_date,
+          price_without_tax: Number(input.price_without_tax),
+          content_amount: Number(input.content_amount),
+          unit_price: Number(input.unit_price),
+        }
+        try {
+          await updateDoc(
+            doc(db, 'households', householdId, 'purchase_records', recordId),
+            payload
+          )
+        } catch (error) {
+          if (getFirebaseErrorCode(error) === 'not-found') {
+            throw new PurchaseRecordNotFoundError()
+          }
+          throw error
+        }
+        return {
+          id: recordId,
+          ...payload,
+        }
+      })
+    },
+
+    deleteRecord(householdId: string, recordId: string): Promise<void> {
+      return withFirestoreError('購入記録の削除', async () => {
+        const db = resolveDb()
+        await deleteDoc(doc(db, 'households', householdId, 'purchase_records', recordId))
       })
     },
   }

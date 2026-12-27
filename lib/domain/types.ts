@@ -59,6 +59,7 @@ export type NewItemInput = Omit<Item, 'id'>
 export type NewBrandInput = Omit<Brand, 'id'>
 export type NewStoreInput = Omit<StoreDef, 'id'>
 export type NewPurchaseRecordInput = Omit<PurchaseRecord, 'id'>
+export type UpdatePurchaseRecordInput = Omit<PurchaseRecord, 'id'>
 
 export type HouseholdSnapshot = {
   readonly items: readonly Item[]

@@ -429,6 +429,46 @@ describe('PriceBook.evaluatePurchase', () => {
         contentAmount: 0,
       })
     ).toEqual({ ok: false, reason: 'invalid_content_amount' })
+
+    expect(
+      book.evaluatePurchase({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        priceWithoutTax: 100_000_001,
+        contentAmount: 100,
+      })
+    ).toEqual({ ok: false, reason: 'invalid_price' })
+
+    expect(
+      book.evaluatePurchase({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        priceWithoutTax: 100,
+        contentAmount: 100_000_001,
+      })
+    ).toEqual({ ok: false, reason: 'invalid_content_amount' })
+
+    // Calculated/rounded unit price exceeds Firestore upper bound (100_000_000)
+    expect(
+      book.evaluatePurchase({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        priceWithoutTax: 100_000_000,
+        contentAmount: 1,
+      })
+    ).toEqual({ ok: false, reason: 'invalid_unit_price' })
+
+    // Boundary: price 100_000_000, amount 100, baseUnitValue 100 -> unitPrice 100_000_000 (allowed)
+    const boundaryEval = book.evaluatePurchase({
+      itemId: 'cat-detergent',
+      brandId: 'brand-cucute-refill',
+      priceWithoutTax: 100_000_000,
+      contentAmount: 100,
+    })
+    expect(boundaryEval.ok).toBe(true)
+    if (boundaryEval.ok) {
+      expect(boundaryEval.verdict.roundedUnitPrice).toBe(100_000_000)
+    }
   })
 
   it('returns first_record when brand has no prior records (even if category has other brands)', () => {
@@ -785,5 +825,389 @@ describe('PriceBook.buildPurchaseRecord', () => {
         purchaseDate: '2026/12/27',
       })
     ).toEqual({ ok: false, reason: 'invalid_purchase_date' })
+
+    // Reject upper-bound violations matching firestore.rules
+    expect(
+      book.buildPurchaseRecord({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        storeId: 'store-cosmos',
+        priceWithoutTax: 100_000_001,
+        contentAmount: 100,
+        purchaseDate: '2026-12-27',
+      })
+    ).toEqual({ ok: false, reason: 'invalid_price' })
+
+    expect(
+      book.buildPurchaseRecord({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        storeId: 'store-cosmos',
+        priceWithoutTax: 100,
+        contentAmount: 100_000_001,
+        purchaseDate: '2026-12-27',
+      })
+    ).toEqual({ ok: false, reason: 'invalid_content_amount' })
+
+    expect(
+      book.buildPurchaseRecord({
+        itemId: 'cat-detergent',
+        brandId: 'brand-cucute-refill',
+        storeId: 'store-cosmos',
+        priceWithoutTax: 100_000_000,
+        contentAmount: 1,
+        purchaseDate: '2026-12-27',
+      })
+    ).toEqual({ ok: false, reason: 'invalid_unit_price' })
+  })
+})
+
+describe('PriceBook.getPurchaseRecordEditWorkspace', () => {
+  it('returns null when record does not exist', () => {
+    const book = createPriceBook(makeSnapshot())
+    expect(book.getPurchaseRecordEditWorkspace('missing-record')).toBeNull()
+  })
+
+  it('returns category, same-category formatted brands, all stores, and initialDraft for a valid record', () => {
+    const record: PurchaseRecord = {
+      id: 'rec-1',
+      brand_id: 'brand-cucute-refill',
+      store_id: 'store-cosmos',
+      price_without_tax: 280,
+      content_amount: 700,
+      unit_price: 40,
+      purchase_date: '2026-12-10',
+    }
+    const book = createPriceBook(makeSnapshot({ records: [record] }))
+    const ws = book.getPurchaseRecordEditWorkspace('rec-1')
+
+    expect(ws).not.toBeNull()
+    if (!ws) return
+    expect(ws.record).toEqual(record)
+    expect(ws.category).toMatchObject({
+      id: 'cat-detergent',
+      name: '食器洗剤',
+      baseUnitLabel: '100ml',
+      baseUnitValue: 100,
+      unitSuffix: 'ml',
+    })
+    expect(ws.isReferenceMissing).toBe(false)
+    expect(ws.isStoreMissing).toBe(false)
+    // Same-category brands only (with package type display names)
+    expect(ws.brands.map((b) => ({ id: b.id, displayName: b.displayName }))).toEqual([
+      { id: 'brand-cucute-refill', displayName: 'キュキュット (詰替)' },
+      { id: 'brand-cucute-bottle', displayName: 'キュキュット (本体)' },
+      { id: 'brand-joy-box', displayName: 'JOY (箱)' },
+    ])
+    expect(ws.stores).toEqual(STORES)
+    expect(ws.initialDraft).toEqual({
+      brandId: 'brand-cucute-refill',
+      storeId: 'store-cosmos',
+      purchaseDate: '2026-12-10',
+      priceWithoutTax: '280',
+      contentAmount: '700',
+    })
+  })
+
+  it('flags missing brand or category reference with empty brands list without crashing', () => {
+    const orphanBrandRecord: PurchaseRecord = {
+      id: 'rec-orphan-brand',
+      brand_id: 'deleted-brand',
+      store_id: 'store-cosmos',
+      price_without_tax: 200,
+      content_amount: 500,
+      unit_price: 40,
+      purchase_date: '2026-11-01',
+    }
+    const orphanCategoryRecord: PurchaseRecord = {
+      id: 'rec-orphan-category',
+      brand_id: 'brand-orphan-cat',
+      store_id: 'store-cosmos',
+      price_without_tax: 300,
+      content_amount: 600,
+      unit_price: 50,
+      purchase_date: '2026-11-02',
+    }
+    const book = createPriceBook(
+      makeSnapshot({
+        brands: [
+          ...BRANDS,
+          { id: 'brand-orphan-cat', item_id: 'deleted-category', name: '迷子ブランド', package_type: 'bottle' },
+        ],
+        records: [orphanBrandRecord, orphanCategoryRecord],
+      })
+    )
+
+    const ws1 = book.getPurchaseRecordEditWorkspace('rec-orphan-brand')!
+    expect(ws1.isReferenceMissing).toBe(true)
+    expect(ws1.isStoreMissing).toBe(false)
+    expect(ws1.category).toBeNull()
+    expect(ws1.brands).toEqual([])
+    expect(ws1.stores).toEqual(STORES)
+
+    const ws2 = book.getPurchaseRecordEditWorkspace('rec-orphan-category')!
+    expect(ws2.isReferenceMissing).toBe(true)
+    expect(ws2.isStoreMissing).toBe(false)
+    expect(ws2.category).toBeNull()
+    expect(ws2.brands).toEqual([])
+  })
+
+  it('flags missing store while preserving category, same-category brands, and resetting initialDraft.storeId', () => {
+    const record: PurchaseRecord = {
+      id: 'rec-missing-store',
+      brand_id: 'brand-cucute-refill',
+      store_id: 'deleted-store',
+      price_without_tax: 280,
+      content_amount: 700,
+      unit_price: 40,
+      purchase_date: '2026-12-10',
+    }
+    const book = createPriceBook(makeSnapshot({ records: [record] }))
+    const ws = book.getPurchaseRecordEditWorkspace('rec-missing-store')!
+
+    expect(ws.isReferenceMissing).toBe(false)
+    expect(ws.isStoreMissing).toBe(true)
+    expect(ws.category?.id).toBe('cat-detergent')
+    expect(ws.brands).toHaveLength(3)
+    expect(ws.stores).toEqual(STORES)
+    expect(ws.initialDraft.storeId).toBe('')
+  })
+})
+
+describe('PriceBook.evaluatePurchaseRecordEdit', () => {
+  const baseRecord: PurchaseRecord = {
+    id: 'rec-1',
+    brand_id: 'brand-cucute-refill',
+    store_id: 'store-cosmos',
+    price_without_tax: 280,
+    content_amount: 700,
+    unit_price: 40,
+    purchase_date: '2026-12-10',
+  }
+
+  it('returns null when record does not exist', () => {
+    const book = createPriceBook(makeSnapshot({ records: [baseRecord] }))
+    expect(
+      book.evaluatePurchaseRecordEdit('missing-id', {
+        brandId: 'brand-cucute-refill',
+        storeId: 'store-cosmos',
+        purchaseDate: '2026-12-10',
+        priceWithoutTax: '280',
+        contentAmount: '700',
+      })
+    ).toBeNull()
+  })
+
+  it('disables saving when unchanged, enables saving on valid edits with rounded previewUnitPrice and patch, and disables again if reverted', () => {
+    const book = createPriceBook(makeSnapshot({ records: [baseRecord] }))
+    const ws = book.getPurchaseRecordEditWorkspace('rec-1')!
+
+    // Unchanged initialDraft: valid (validationError is null), preview computed, cannot save
+    const unchanged = book.evaluatePurchaseRecordEdit('rec-1', ws.initialDraft)!
+    expect(unchanged).toEqual({
+      hasChanges: false,
+      previewUnitPrice: 40,
+      canSave: false,
+      validationError: null,
+      patch: null,
+    })
+
+    // Valid edit changing brand (same category), store, date, price, and content amount
+    const edited = book.evaluatePurchaseRecordEdit('rec-1', {
+      brandId: 'brand-cucute-bottle',
+      storeId: 'store-tsuruha',
+      purchaseDate: '2026-12-15',
+      priceWithoutTax: '198',
+      contentAmount: '770',
+    })!
+    expect(edited).toEqual({
+      hasChanges: true,
+      previewUnitPrice: 25.7,
+      canSave: true,
+      validationError: null,
+      patch: {
+        brand_id: 'brand-cucute-bottle',
+        store_id: 'store-tsuruha',
+        purchase_date: '2026-12-15',
+        price_without_tax: 198,
+        content_amount: 770,
+        unit_price: 25.7,
+      },
+    })
+
+    // Equivalent numeric representation ("280.0", "700.0") is not a change
+    const equivalent = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      priceWithoutTax: '280.0',
+      contentAmount: '700.0',
+    })!
+    expect(equivalent.hasChanges).toBe(false)
+    expect(equivalent.canSave).toBe(false)
+    expect(equivalent.patch).toBeNull()
+
+    // 0 yen price is valid
+    const zeroPrice = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      priceWithoutTax: '0',
+    })!
+    expect(zeroPrice).toEqual({
+      hasChanges: true,
+      previewUnitPrice: 0,
+      canSave: true,
+      validationError: null,
+      patch: {
+        brand_id: 'brand-cucute-refill',
+        store_id: 'store-cosmos',
+        purchase_date: '2026-12-10',
+        price_without_tax: 0,
+        content_amount: 700,
+        unit_price: 0,
+      },
+    })
+  })
+
+  it('rejects cross-category brand, missing/invalid store, invalid calendar date, and out-of-range numeric inputs with Japanese GLOSSARY messages', () => {
+    const book = createPriceBook(makeSnapshot({ records: [baseRecord] }))
+    const ws = book.getPurchaseRecordEditWorkspace('rec-1')!
+
+    // Brand from another category (cat-paper)
+    const crossCat = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      brandId: 'brand-paper-plain',
+    })!
+    expect(crossCat.canSave).toBe(false)
+    expect(crossCat.patch).toBeNull()
+    expect(crossCat.validationError).toContain('ブランド')
+
+    // Unknown store
+    const unknownStore = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      storeId: 'missing-store',
+    })!
+    expect(unknownStore.canSave).toBe(false)
+    expect(unknownStore.validationError).toContain('店舗')
+
+    // Invalid calendar date (Feb 30)
+    const badDate = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      purchaseDate: '2026-02-30',
+    })!
+    expect(badDate.canSave).toBe(false)
+    expect(badDate.validationError).not.toBeNull()
+
+    // Empty / negative / > 100M price
+    const emptyPrice = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      priceWithoutTax: '',
+    })!
+    expect(emptyPrice.canSave).toBe(false)
+    expect(emptyPrice.previewUnitPrice).toBeNull()
+    expect(emptyPrice.validationError).not.toBeNull()
+
+    const negPrice = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      priceWithoutTax: '-10',
+    })!
+    expect(negPrice.canSave).toBe(false)
+    expect(negPrice.previewUnitPrice).toBeNull()
+
+    const hugePrice = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      priceWithoutTax: '100000001',
+    })!
+    expect(hugePrice.canSave).toBe(false)
+    expect(hugePrice.previewUnitPrice).toBeNull()
+
+    // 0 / negative / > 100M contentAmount
+    const zeroAmount = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      contentAmount: '0',
+    })!
+    expect(zeroAmount.canSave).toBe(false)
+    expect(zeroAmount.previewUnitPrice).toBeNull()
+    expect(zeroAmount.validationError).toContain('総内容量')
+
+    const hugeAmount = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      contentAmount: '100000001',
+    })!
+    expect(hugeAmount.canSave).toBe(false)
+    expect(hugeAmount.previewUnitPrice).toBeNull()
+    expect(hugeAmount.validationError).toContain('総内容量')
+
+    // Unit price overflow (> 100_000_000) while price and amount individually are <= 100_000_000
+    const unitOverflow = book.evaluatePurchaseRecordEdit('rec-1', {
+      ...ws.initialDraft,
+      priceWithoutTax: '100000000',
+      contentAmount: '1',
+    })!
+    expect(unitOverflow.canSave).toBe(false)
+    expect(unitOverflow.patch).toBeNull()
+    expect(unitOverflow.previewUnitPrice).toBe(10_000_000_000)
+    expect(unitOverflow.validationError).toContain('単価')
+  })
+
+  it('blocks saving when brand or category reference is missing, and allows saving when missing store is re-selected', () => {
+    const missingRefRecord: PurchaseRecord = {
+      id: 'rec-missing-ref',
+      brand_id: 'deleted-brand',
+      store_id: 'store-cosmos',
+      price_without_tax: 280,
+      content_amount: 700,
+      unit_price: 40,
+      purchase_date: '2026-12-10',
+    }
+    const missingStoreRecord: PurchaseRecord = {
+      id: 'rec-missing-store',
+      brand_id: 'brand-cucute-refill',
+      store_id: 'deleted-store',
+      price_without_tax: 280,
+      content_amount: 700,
+      unit_price: 40,
+      purchase_date: '2026-12-10',
+    }
+    const book = createPriceBook(makeSnapshot({ records: [missingRefRecord, missingStoreRecord] }))
+
+    // Missing brand/category -> cannot save even if user supplies another brandId
+    const wsRef = book.getPurchaseRecordEditWorkspace('rec-missing-ref')!
+    const evalRef = book.evaluatePurchaseRecordEdit('rec-missing-ref', {
+      ...wsRef.initialDraft,
+      brandId: 'brand-cucute-refill',
+    })!
+    expect(evalRef.canSave).toBe(false)
+    expect(evalRef.previewUnitPrice).toBeNull()
+    expect(evalRef.patch).toBeNull()
+    expect(evalRef.validationError).toContain('ブランド')
+    expect(evalRef.validationError).toContain('カテゴリ')
+
+    // Missing store -> initialDraft cannot save (store missing), but selecting a valid store enables saving
+    const wsStore = book.getPurchaseRecordEditWorkspace('rec-missing-store')!
+    const evalStoreInitial = book.evaluatePurchaseRecordEdit(
+      'rec-missing-store',
+      wsStore.initialDraft
+    )!
+    expect(evalStoreInitial.hasChanges).toBe(false)
+    expect(evalStoreInitial.canSave).toBe(false)
+    expect(evalStoreInitial.previewUnitPrice).toBe(40)
+    expect(evalStoreInitial.validationError).toContain('店舗')
+
+    const evalStoreFixed = book.evaluatePurchaseRecordEdit('rec-missing-store', {
+      ...wsStore.initialDraft,
+      storeId: 'store-tsuruha',
+    })!
+    expect(evalStoreFixed).toEqual({
+      hasChanges: true,
+      previewUnitPrice: 40,
+      canSave: true,
+      validationError: null,
+      patch: {
+        brand_id: 'brand-cucute-refill',
+        store_id: 'store-tsuruha',
+        purchase_date: '2026-12-10',
+        price_without_tax: 280,
+        content_amount: 700,
+        unit_price: 40,
+      },
+    })
   })
 })
