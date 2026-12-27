@@ -1,10 +1,11 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
 import { CheckCircle2, AlertCircle, Store, Calendar, TrendingDown, ArrowRight, Loader2, ChevronLeft } from 'lucide-react'
 import { useMasterDataContext } from '@/app/providers/master-data-provider'
+import { useAuth } from '@/app/providers/auth-provider'
+import type { Brand, PackageType } from '@/lib/firebase/firestore-data'
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -19,7 +20,7 @@ export default function ItemComparePage() {
   const selectedItem = params?.id
 
   const { items, brands, stores, records, loading, addRecord, addBrand } = useMasterDataContext()
-  const [userProfile, setUserProfile] = useState<{ household_id: string } | null>(null)
+  const { householdId } = useAuth()
 
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false)
   const [isAddBrandModalOpen, setIsAddBrandModalOpen] = useState(false)
@@ -36,18 +37,6 @@ export default function ItemComparePage() {
   const [recordDate, setRecordDate] = useState<string>('')
 
   const [result, setResult] = useState<{ unitPrice: number, diff: number, isCheaper: boolean, isSamePrice?: boolean, hasPastRecords?: boolean, avgPrice: number, latestUnitPrice?: number, storeId?: string, unitDiff?: number } | null>(null)
-
-  useEffect(() => {
-    const fetchProfile = async () => {
-      const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        const { data } = await supabase.from('profiles').select('household_id').eq('id', user.id).single()
-        if (data) setUserProfile(data)
-      }
-    }
-    fetchProfile()
-  }, [])
 
   const currentItem = items.find(i => i.id === selectedItem)
 
@@ -100,7 +89,7 @@ export default function ItemComparePage() {
   }
 
   const handleSaveRecord = async () => {
-    if (!result || !selectedBrand || !price || !amount || !recordStore || !recordDate || !userProfile?.household_id) return;
+    if (!result || !selectedBrand || !price || !amount || !recordStore || !recordDate || !householdId) return;
 
     await addRecord({
       brand_id: selectedBrand,
@@ -109,7 +98,6 @@ export default function ItemComparePage() {
       content_amount: parseFloat(amount),
       unit_price: Number(result.unitPrice.toFixed(1)),
       purchase_date: recordDate,
-      household_id: userProfile.household_id
     })
 
     setIsRecordModalOpen(false)
@@ -122,7 +110,7 @@ export default function ItemComparePage() {
 
   const filteredBrands = brands.filter(b => b.item_id === selectedItem)
   
-  const formatBrandName = (brand: any) => {
+  const formatBrandName = (brand: Brand | undefined) => {
     if (!brand) return '';
     const ptMap: Record<string, string> = { bottle: '本体', refill: '詰替', box: '箱' };
     const suffix = brand.package_type && ptMap[brand.package_type] ? ` (${ptMap[brand.package_type]})` : '';
@@ -139,7 +127,7 @@ export default function ItemComparePage() {
     const newBrand = await addBrand({
       item_id: selectedItem as string,
       name: newBrandName.trim(),
-      package_type: newBrandPackageType === 'none' ? null : newBrandPackageType
+      package_type: (newBrandPackageType === 'none' ? null : newBrandPackageType) as PackageType
     })
     setIsAddingBrand(false)
     if (newBrand) {

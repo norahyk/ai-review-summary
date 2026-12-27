@@ -6,8 +6,30 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PushNotificationManager } from '@/components/pwa/push-notification-manager'
 import { InstallPrompt } from '@/components/pwa/install-prompt'
+import { useAuth } from '@/app/providers/auth-provider'
+import type { ComparisonMetric } from '@/lib/firebase/profile'
 
 export default function SettingsPage() {
+  const { profile, saveProfile } = useAuth()
+  const currentMetric: ComparisonMetric = profile?.primary_comparison_metric ?? 'LATEST'
+
+  const handleMetricChange = async (value: string | null) => {
+    if (!profile || !value) return
+    const nextMetric = value as ComparisonMetric
+    if (nextMetric === profile.primary_comparison_metric) return
+    try {
+      await saveProfile({
+        full_name: profile.full_name,
+        username: profile.username,
+        website: profile.website,
+        household_id: profile.household_id,
+        primary_comparison_metric: nextMetric,
+      })
+    } catch (error) {
+      console.error('Failed to update comparison metric:', error)
+    }
+  }
+
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       <h2 className="text-lg font-bold px-1">設定</h2>
@@ -29,18 +51,22 @@ export default function SettingsPage() {
           <div className="p-5">
             <p className="font-medium">比較のメイン指標</p>
             <p className="text-sm text-muted-foreground mt-1 mb-3">クイック判定で大きく表示される比較基準</p>
-            <Select defaultValue="latest" items={[
-              { value: "latest", label: "最新の購入単価" },
-              { value: "avg3", label: "直近3件の平均単価" },
-              { value: "min1y", label: "過去1年の最安値" }
-            ]}>
+            <Select
+              value={currentMetric}
+              onValueChange={handleMetricChange}
+              items={[
+                { value: "LATEST", label: "最新の購入単価" },
+                { value: "AVG3", label: "直近3件の平均単価" },
+                { value: "MIN1Y", label: "過去1年の最安値" }
+              ]}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="選択してください" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="latest">最新の購入単価</SelectItem>
-                <SelectItem value="avg3">直近3件の平均単価</SelectItem>
-                <SelectItem value="min1y">過去1年の最安値</SelectItem>
+                <SelectItem value="LATEST">最新の購入単価</SelectItem>
+                <SelectItem value="AVG3">直近3件の平均単価</SelectItem>
+                <SelectItem value="MIN1Y">過去1年の最安値</SelectItem>
               </SelectContent>
             </Select>
           </div>

@@ -1,37 +1,21 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { createClient } from '@/lib/supabase/client'
+import { useState } from 'react'
+import { AuthGuard, useAuth } from '@/app/providers/auth-provider'
 import { useMasterData } from '@/app/hooks/use-master-data'
-import { Loader2, Plus, ArrowLeft, Trash2, Edit2 } from 'lucide-react'
+import { Loader2, Plus, ArrowLeft, Trash2 } from 'lucide-react'
 import Link from 'next/link'
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
-export default function MasterDataPage() {
-  const { items, brands, stores, loading, refetch, addBrand } = useMasterData()
-  const supabase = createClient()
-  const [userProfile, setUserProfile] = useState<{ household_id: string } | null>(null)
+function MasterDataContent() {
+  const { items, brands, stores, loading, addItem, deleteItem, addStore, deleteStore, addBrand, deleteBrand } = useMasterData()
+  const { householdId } = useAuth()
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        const { data } = await supabase.from('profiles').select('household_id').eq('id', user.id).single()
-        if (data) setUserProfile(data)
-      }
-    }
-    fetchProfile()
-  }, [supabase])
-
-  // ==========================================
-  // Forms State
-  // ==========================================
   const [activeTab, setActiveTab] = useState("item")
   const [newItemName, setNewItemName] = useState('')
   const [newItemBaseUnitLabel, setNewItemBaseUnitLabel] = useState('100ml')
@@ -40,56 +24,46 @@ export default function MasterDataPage() {
   const [newBrandName, setNewBrandName] = useState('')
   const [selectedItemIdForBrand, setSelectedItemIdForBrand] = useState('')
 
-  // ==========================================
-  // Handlers
-  // ==========================================
   const handleAddItem = async () => {
-    if (!newItemName || !userProfile?.household_id || !newItemBaseUnitLabel || !newItemBaseUnitValue) return
-    await supabase.from('items').insert([{ 
-      name: newItemName, 
-      household_id: userProfile.household_id,
-      base_unit_label: newItemBaseUnitLabel,
-      base_unit_value: parseFloat(newItemBaseUnitValue)
-    }])
+    const parsedValue = parseFloat(newItemBaseUnitValue)
+    if (!newItemName.trim() || !householdId || !newItemBaseUnitLabel.trim() || !Number.isFinite(parsedValue) || parsedValue <= 0) return
+    await addItem({
+      name: newItemName.trim(),
+      base_unit_label: newItemBaseUnitLabel.trim(),
+      base_unit_value: parsedValue,
+    })
     setNewItemName('')
-    refetch()
   }
 
   const handleDeleteItem = async (id: string) => {
-    if (confirm('削除しますか？紐づくブランドや履歴も削除される可能性があります。')) {
-      await supabase.from('items').delete().eq('id', id)
-      refetch()
+    if (confirm('削除しますか？紐づくブランドや履歴も削除されます。')) {
+      await deleteItem(id)
     }
   }
 
   const handleAddStore = async () => {
-    if (!newStoreName || !userProfile?.household_id) return
-    await supabase.from('stores').insert([{ name: newStoreName, household_id: userProfile.household_id }])
+    if (!newStoreName.trim() || !householdId) return
+    await addStore({ name: newStoreName.trim() })
     setNewStoreName('')
-    refetch()
   }
 
   const handleDeleteStore = async (id: string) => {
-    if (confirm('削除しますか？紐づく履歴も削除される可能性があります。')) {
-      await supabase.from('stores').delete().eq('id', id)
-      refetch()
+    if (confirm('削除しますか？紐づく履歴も削除されます。')) {
+      await deleteStore(id)
     }
   }
 
   const handleAddBrand = async () => {
-    if (!newBrandName || !selectedItemIdForBrand) return
-    await addBrand({ name: newBrandName, item_id: selectedItemIdForBrand })
+    if (!newBrandName.trim() || !selectedItemIdForBrand) return
+    await addBrand({ name: newBrandName.trim(), item_id: selectedItemIdForBrand })
     setNewBrandName('')
   }
 
   const handleDeleteBrand = async (id: string) => {
-    if (confirm('削除しますか？紐づく商品も削除されます。')) {
-      await supabase.from('brands').delete().eq('id', id)
-      refetch()
+    if (confirm('削除しますか？紐づく履歴も削除されます。')) {
+      await deleteBrand(id)
     }
   }
-
-
 
   if (loading) {
     return (
@@ -112,7 +86,7 @@ export default function MasterDataPage() {
 
       <main className="p-5 max-w-lg mx-auto w-full space-y-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="item">カテゴリ</TabsTrigger>
             <TabsTrigger value="brand">ブランド</TabsTrigger>
             <TabsTrigger value="store">店舗</TabsTrigger>
@@ -186,8 +160,6 @@ export default function MasterDataPage() {
             </div>
           </TabsContent>
 
-
-
           {/* ======================= Store Tab ======================= */}
           <TabsContent value="store" className="space-y-4 pt-4">
             <Card>
@@ -212,5 +184,13 @@ export default function MasterDataPage() {
         </Tabs>
       </main>
     </div>
+  )
+}
+
+export default function MasterDataPage() {
+  return (
+    <AuthGuard>
+      <MasterDataContent />
+    </AuthGuard>
   )
 }

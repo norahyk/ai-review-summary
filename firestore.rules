@@ -1,0 +1,330 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model ("買い時チェッカー")
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore
+// (Standard Edition, `(default)` database) data structures:
+//
+// Collection: users
+// Document ID: {uid} (Firebase Authentication UID)
+// Fields:
+//   - email: string (required, <= 320 chars, immutable on update) - User email (PII)
+//   - full_name: string (optional/nullable, <= 100 chars) - User display full name
+//   - username: string (optional/nullable, <= 50 chars) - User handle
+//   - website: string (optional/nullable, <= 300 chars) - User website URL
+//   - household_id: string (required, 1..128 chars, [a-zA-Z0-9_-]) - Active household ID
+//   - primary_comparison_metric: string (required, in ['LATEST', 'AVG3', 'MIN1Y'])
+//   - updated_at: timestamp (required) - Last profile update timestamp
+//
+// Collection: households
+// Document ID: {householdId} (high-entropy random ID / invite code, 1..128 chars)
+// Fields:
+//   - name: string (required, 1..100 chars) - Household display name
+//   - created_by: string (required, 1..128 chars, == auth.uid on create, immutable)
+//   - created_at: timestamp (required, == request.time on create, immutable)
+//
+// Subcollection: households/{householdId}/items
+// Document ID: {itemId}
+// Fields:
+//   - name: string (required, 1..100 chars) - Item category name
+//   - icon_name: string (optional/nullable, <= 50 chars) - Lucide icon identifier
+//   - location: string (optional/nullable, <= 50 chars) - Storage/usage location
+//   - base_unit_label: string (required, 1..30 chars) - Unit label (e.g., "ml", "枚")
+//   - base_unit_value: int|float (required, > 0 && <= 100000000) - Base unit amount
+//
+// Subcollection: households/{householdId}/brands
+// Document ID: {brandId}
+// Fields:
+//   - item_id: string (required, 1..128 chars, [a-zA-Z0-9_-]) - Parent item doc ID
+//   - name: string (required, 1..100 chars) - Product/brand name
+//   - package_type: string|null (optional/nullable, in ['bottle', 'refill', 'box'])
+//
+// Subcollection: households/{householdId}/stores
+// Document ID: {storeId}
+// Fields:
+//   - name: string (required, 1..100 chars) - Store name
+//
+// Subcollection: households/{householdId}/purchase_records
+// Document ID: {recordId}
+// Fields:
+//   - brand_id: string (required, 1..128 chars, [a-zA-Z0-9_-]) - Brand doc ID
+//   - store_id: string (required, 1..128 chars, [a-zA-Z0-9_-]) - Store doc ID
+//   - purchase_date: string (required, YYYY-MM-DD format) - Purchase date
+//   - price_without_tax: int|float (required, >= 0 && <= 100000000) - Pre-tax price
+//   - content_amount: int|float (required, > 0 && <= 100000000) - Package content size
+//   - unit_price: int|float (required, >= 0 && <= 100000000) - Calculated unit price
+//   - created_at: timestamp (required, == request.time on create, immutable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the target user document
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user belongs to the specified household
+    function isHouseholdMember(householdId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.household_id == householdId;
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate that all required fields exist on the document
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate that immutable fields were not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a required non-empty string with an upper length bound
+    function isValidNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    // Validate an optional or nullable string with an upper length bound
+    function isValidOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validate a safe Firestore document ID reference (prevents path traversal)
+    function isValidDocId(val) {
+      return val is string && val.matches('^[a-zA-Z0-9_-]{1,128}$');
+    }
+
+    // Validate numeric types (int or float) and enforce sane bounds against NaN/Infinity/overflow
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isPositiveNumber(val) {
+      return isNumber(val) && val > 0 && val <= 100000000;
+    }
+
+    function isNonNegativeNumber(val) {
+      return isNumber(val) && val >= 0 && val <= 100000000;
+    }
+
+    // Validate YYYY-MM-DD purchase date string format (month 01-12, day 01-31)
+    function isValidPurchaseDate(dateStr) {
+      return dateStr is string &&
+        dateStr.size() == 10 &&
+        dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, [
+          'email',
+          'full_name',
+          'username',
+          'website',
+          'household_id',
+          'primary_comparison_metric',
+          'updated_at'
+        ]) &&
+        hasRequiredFields(data, [
+          'email',
+          'household_id',
+          'primary_comparison_metric',
+          'updated_at'
+        ]) &&
+        data.email is string &&
+        data.email.size() <= 320 &&
+        isValidOptionalNullableString(data, 'full_name', 100) &&
+        isValidOptionalNullableString(data, 'username', 50) &&
+        isValidOptionalNullableString(data, 'website', 300) &&
+        isValidDocId(data.household_id) &&
+        data.primary_comparison_metric is string &&
+        data.primary_comparison_metric in ['LATEST', 'AVG3', 'MIN1Y'] &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidHousehold(data) {
+      return hasOnlyAllowedFields(data, ['name', 'created_by', 'created_at']) &&
+        hasRequiredFields(data, ['name', 'created_by', 'created_at']) &&
+        isValidNonEmptyString(data.name, 100) &&
+        isValidNonEmptyString(data.created_by, 128) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidItem(data) {
+      return hasOnlyAllowedFields(data, [
+          'name',
+          'icon_name',
+          'location',
+          'base_unit_label',
+          'base_unit_value'
+        ]) &&
+        hasRequiredFields(data, [
+          'name',
+          'base_unit_label',
+          'base_unit_value'
+        ]) &&
+        isValidNonEmptyString(data.name, 100) &&
+        isValidOptionalNullableString(data, 'icon_name', 50) &&
+        isValidOptionalNullableString(data, 'location', 50) &&
+        isValidNonEmptyString(data.base_unit_label, 30) &&
+        isPositiveNumber(data.base_unit_value);
+    }
+
+    function isValidPackageType(data) {
+      return !('package_type' in data) ||
+        data.package_type == null ||
+        (data.package_type is string && data.package_type in ['bottle', 'refill', 'box']);
+    }
+
+    function isValidBrand(data) {
+      return hasOnlyAllowedFields(data, ['item_id', 'name', 'package_type']) &&
+        hasRequiredFields(data, ['item_id', 'name']) &&
+        isValidDocId(data.item_id) &&
+        isValidNonEmptyString(data.name, 100) &&
+        isValidPackageType(data);
+    }
+
+    function isValidStore(data) {
+      return hasOnlyAllowedFields(data, ['name']) &&
+        hasRequiredFields(data, ['name']) &&
+        isValidNonEmptyString(data.name, 100);
+    }
+
+    function isValidPurchaseRecord(data) {
+      return hasOnlyAllowedFields(data, [
+          'brand_id',
+          'store_id',
+          'purchase_date',
+          'price_without_tax',
+          'content_amount',
+          'unit_price',
+          'created_at'
+        ]) &&
+        hasRequiredFields(data, [
+          'brand_id',
+          'store_id',
+          'purchase_date',
+          'price_without_tax',
+          'content_amount',
+          'unit_price',
+          'created_at'
+        ]) &&
+        isValidDocId(data.brand_id) &&
+        isValidDocId(data.store_id) &&
+        isValidPurchaseDate(data.purchase_date) &&
+        isNonNegativeNumber(data.price_without_tax) &&
+        isPositiveNumber(data.content_amount) &&
+        isNonNegativeNumber(data.unit_price) &&
+        data.created_at is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Private user profiles (contains PII such as email)
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+
+      // First sign-in creates households/{household_id} and users/{uid} in one writeBatch
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        existsAfter(/databases/$(database)/documents/households/$(request.resource.data.household_id));
+
+      // Owner can update profile settings or join an existing household via invite code
+      allow update: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['email']) &&
+        (request.resource.data.household_id == resource.data.household_id ||
+          exists(/databases/$(database)/documents/households/$(request.resource.data.household_id)));
+
+      allow delete: if false;
+    }
+
+    // Shared household groups
+    match /households/{householdId} {
+      // Only current household members can read; prevents non-member probing/enumeration
+      allow get: if isHouseholdMember(householdId);
+      allow list: if false;
+
+      allow create: if isAuthenticated() &&
+        isValidDocId(householdId) &&
+        isValidHousehold(request.resource.data) &&
+        request.resource.data.created_by == request.auth.uid &&
+        request.resource.data.created_at == request.time &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isHouseholdMember(householdId) &&
+        isValidHousehold(request.resource.data) &&
+        areImmutableFieldsUnchanged(['created_by', 'created_at']);
+
+      allow delete: if false;
+
+      // Household items (daily necessities categories)
+      match /items/{itemId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if isHouseholdMember(householdId) && isValidItem(request.resource.data);
+        allow update: if isHouseholdMember(householdId) && isValidItem(request.resource.data);
+        allow delete: if isHouseholdMember(householdId);
+      }
+
+      // Household brands/products
+      match /brands/{brandId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if isHouseholdMember(householdId) && isValidBrand(request.resource.data);
+        allow update: if isHouseholdMember(householdId) && isValidBrand(request.resource.data);
+        allow delete: if isHouseholdMember(householdId);
+      }
+
+      // Household stores
+      match /stores/{storeId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if isHouseholdMember(householdId) && isValidStore(request.resource.data);
+        allow update: if isHouseholdMember(householdId) && isValidStore(request.resource.data);
+        allow delete: if isHouseholdMember(householdId);
+      }
+
+      // Household purchase history records
+      match /purchase_records/{recordId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if isHouseholdMember(householdId) &&
+          isValidPurchaseRecord(request.resource.data) &&
+          request.resource.data.created_at == request.time;
+        allow update: if isHouseholdMember(householdId) &&
+          isValidPurchaseRecord(request.resource.data) &&
+          areImmutableFieldsUnchanged(['created_at']);
+        allow delete: if isHouseholdMember(householdId);
+      }
+    }
+
+    // Default deny for all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
