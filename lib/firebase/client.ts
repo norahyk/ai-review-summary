@@ -28,6 +28,12 @@ export function getFirebaseApp(): FirebaseApp {
   return initializeApp(firebaseConfig)
 }
 
+function parsePositivePort(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback
+  const parsed = Number(raw.trim())
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : fallback
+}
+
 function connectEmulatorsIfEnabled(auth: Auth, db: Firestore): void {
   const globalObj = globalThis as GlobalWithEmulatorFlag
   if (
@@ -38,8 +44,16 @@ function connectEmulatorsIfEnabled(auth: Auth, db: Firestore): void {
     return
   }
   globalObj[EMULATOR_FLAG_KEY] = true
-  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
-  connectFirestoreEmulator(db, '127.0.0.1', 8080)
+  const authEmulatorUrl =
+    process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_URL || 'http://127.0.0.1:9099'
+  const firestoreEmulatorHost =
+    process.env.NEXT_PUBLIC_FIREBASE_FIRESTORE_EMULATOR_HOST || '127.0.0.1'
+  const firestoreEmulatorPort = parsePositivePort(
+    process.env.NEXT_PUBLIC_FIREBASE_FIRESTORE_EMULATOR_PORT,
+    8080
+  )
+  connectAuthEmulator(auth, authEmulatorUrl, { disableWarnings: true })
+  connectFirestoreEmulator(db, firestoreEmulatorHost, firestoreEmulatorPort)
 }
 
 export function getFirebaseAuth(): Auth {
