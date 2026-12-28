@@ -1,13 +1,25 @@
 'use client'
 
-import { useState } from 'react'
-import { useParams, useRouter } from 'next/navigation'
-import { CheckCircle2, AlertCircle, Store, Calendar, TrendingDown, ArrowRight, Loader2, ChevronLeft } from 'lucide-react'
+import { Suspense, useId, useState } from 'react'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
+import {
+  AlertCircle,
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  ChevronLeft,
+  Loader2,
+  Scale,
+  Store,
+  Tag,
+  TrendingDown,
+} from 'lucide-react'
 import { useHouseholdData } from '@/app/providers/household-data-provider'
 import { useAuth } from '@/app/providers/auth-provider'
 import {
   DEFAULT_COMPARISON_METRIC,
   formatQuantityDisplay,
+  formatYen,
   MAX_PACK_COUNT,
   type PackageTypeValue,
   type PurchaseVerdict,
@@ -15,12 +27,27 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Combobox, ComboboxInput, ComboboxContent, ComboboxList, ComboboxItem, ComboboxEmpty } from '@/components/ui/combobox'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '@/components/ui/combobox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
-function getComparisonLabels(verdict: Extract<PurchaseVerdict, { status: 'cheaper' | 'same' | 'more_expensive' }>) {
+function getComparisonLabels(
+  verdict: Extract<PurchaseVerdict, { status: 'cheaper' | 'same' | 'more_expensive' }>
+) {
   switch (verdict.metric) {
     case 'LATEST':
       return {
@@ -48,7 +75,10 @@ function getComparisonLabels(verdict: Extract<PurchaseVerdict, { status: 'cheape
   }
 }
 
-function parsePackCountInput(raw: string, isPackMode: boolean): { ok: true; value: number } | { ok: false; error: string } {
+function parsePackCountInput(
+  raw: string,
+  isPackMode: boolean
+): { ok: true; value: number } | { ok: false; error: string } {
   if (!isPackMode) {
     return { ok: true, value: 1 }
   }
@@ -63,10 +93,29 @@ function parsePackCountInput(raw: string, isPackMode: boolean): { ok: true; valu
   return { ok: true, value: parsed }
 }
 
-export default function ItemComparePage() {
+function ItemCompareLoading() {
+  return (
+    <div className="flex items-center justify-center py-20" role="status" aria-label="読み込み中">
+      <Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" />
+    </div>
+  )
+}
+
+function ItemCompareContent() {
   const params = useParams<{ id: string }>()
   const router = useRouter()
+  const searchParams = useSearchParams()
   const selectedItem = params?.id
+  const brandParam = searchParams.get('brand') ?? ''
+  const brandSelectionKey = `${selectedItem ?? ''}::${brandParam}`
+
+  const brandInputId = useId()
+  const priceInputId = useId()
+  const amountInputId = useId()
+  const recordStoreId = useId()
+  const recordDateId = useId()
+  const newBrandNameId = useId()
+  const newBrandPackageId = useId()
 
   const { priceBook, stores, loading, addRecord, addBrand } = useHouseholdData()
   const { profile } = useAuth()
@@ -80,30 +129,55 @@ export default function ItemComparePage() {
   const [brandAddError, setBrandAddError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
 
-  const [selectedBrand, setSelectedBrand] = useState<string>('')
+  const [brandOverride, setBrandOverride] = useState<{
+    key: string
+    brandId: string
+  } | null>(null)
   const [brandSearch, setBrandSearch] = useState<string>('')
   const [price, setPrice] = useState<string>('')
   const [amount, setAmount] = useState<string>('')
   const [packCountInput, setPackCountInput] = useState<string>('')
-  const [packModeOverride, setPackModeOverride] = useState<{ itemId: string; enabled: boolean } | null>(null)
+  const [packModeOverride, setPackModeOverride] = useState<{
+    itemId: string
+    enabled: boolean
+  } | null>(null)
   const [calcError, setCalcError] = useState<string | null>(null)
 
   const [recordStore, setRecordStore] = useState<string>('')
   const [recordDate, setRecordDate] = useState<string>('')
 
-  const [verdict, setVerdict] = useState<PurchaseVerdict | null>(null)
+  const [verdictState, setVerdictState] = useState<{
+    key: string
+    verdict: PurchaseVerdict
+  } | null>(null)
+
+  const requestedBrandId =
+    brandOverride !== null && brandOverride.key === brandSelectionKey
+      ? brandOverride.brandId
+      : brandParam
 
   const workspace = selectedItem
     ? priceBook.getCategoryWorkspace(selectedItem, {
-        brandId: selectedBrand || undefined,
+        brandId: requestedBrandId || undefined,
         brandQuery: brandSearch,
       })
     : null
 
+  const selectedBrand = workspace?.selectedBrand?.id ?? ''
+  const verdict = verdictState?.key === brandSelectionKey ? verdictState.verdict : null
+
+  const setSelectedBrand = (brandId: string) => {
+    setBrandOverride({ key: brandSelectionKey, brandId })
+  }
+
+  const clearVerdict = () => {
+    setVerdictState(null)
+  }
+
   const isPackMode = workspace
-    ? (packModeOverride?.itemId === workspace.category.id
-        ? packModeOverride.enabled
-        : workspace.category.packInputEnabled)
+    ? packModeOverride?.itemId === workspace.category.id
+      ? packModeOverride.enabled
+      : workspace.category.packInputEnabled
     : false
 
   const parsedPackCount = parsePackCountInput(packCountInput, isPackMode)
@@ -132,7 +206,7 @@ export default function ItemComparePage() {
 
     if (!parsedPackCount.ok) {
       setCalcError(parsedPackCount.error)
-      setVerdict(null)
+      clearVerdict()
       return
     }
 
@@ -156,12 +230,12 @@ export default function ItemComparePage() {
             : '価格と総内容量は正しい数値で入力してください。'
         )
       }
-      setVerdict(null)
+      clearVerdict()
       return
     }
 
     setCalcError(null)
-    setVerdict(evaluated.verdict)
+    setVerdictState({ key: brandSelectionKey, verdict: evaluated.verdict })
   }
 
   const handleOpenRecordModal = () => {
@@ -218,7 +292,7 @@ export default function ItemComparePage() {
     }
 
     setIsRecordModalOpen(false)
-    setVerdict(null)
+    clearVerdict()
     setCalcError(null)
     setPrice('')
     setAmount('')
@@ -244,30 +318,36 @@ export default function ItemComparePage() {
     setSelectedBrand(result.data.id)
     setNewBrandName('')
     setNewBrandPackageType('none')
-    setVerdict(null)
+    clearVerdict()
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    )
+    return <ItemCompareLoading />
   }
 
   if (!workspace) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 space-y-4">
-        <AlertCircle className="w-12 h-12 text-muted-foreground" />
-        <p className="text-muted-foreground font-medium">カテゴリが見つかりません</p>
+      <Card className="items-center px-6 py-12 text-center">
+        <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+          <AlertCircle className="size-6 shrink-0" aria-hidden="true" />
+        </div>
+        <p className="text-sm font-medium text-muted-foreground">カテゴリが見つかりません</p>
         <Button variant="outline" onClick={() => router.push('/')}>
-          <ChevronLeft className="w-4 h-4 mr-2" /> トップへ戻る
+          <ChevronLeft className="size-4" data-icon="inline-start" aria-hidden="true" />
+          トップへ戻る
         </Button>
-      </div>
+      </Card>
     )
   }
 
-  const { category, brands: categoryBrands, filteredBrands, selectedBrand: activeBrand, benchmarks, suggestedPacks } = workspace
+  const {
+    category,
+    brands: categoryBrands,
+    filteredBrands,
+    selectedBrand: activeBrand,
+    benchmarks,
+    suggestedPacks,
+  } = workspace
   const latestRecord = benchmarks.latest
   const lowestRecord = benchmarks.lowest
 
@@ -283,7 +363,7 @@ export default function ItemComparePage() {
       }
     }
     setCalcError(null)
-    setVerdict(null)
+    clearVerdict()
   }
 
   const applyBenchmark = (record: NonNullable<typeof latestRecord>) => {
@@ -293,43 +373,66 @@ export default function ItemComparePage() {
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-500">
-      <div className="flex items-center gap-3 mb-2">
-        <Button variant="ghost" size="icon" onClick={() => router.push('/')} className="rounded-full">
-          <ChevronLeft className="w-5 h-5" />
+    <div className="space-y-5 animate-in fade-in duration-300 pb-6">
+      {/* 1. Page Header Row */}
+      <div className="flex items-center gap-3">
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={() => router.push('/')}
+          aria-label="カテゴリ一覧へ戻る"
+          className="size-9 shrink-0 rounded-full"
+        >
+          <ChevronLeft className="size-5" aria-hidden="true" />
         </Button>
-        <h1 className="text-2xl font-black">{category.name}</h1>
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight text-foreground truncate">
+            {category.name}
+          </h1>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            基準単位: {category.baseUnitLabel}
+          </p>
+        </div>
       </div>
 
+      {/* 2. Brand & 相場 Summary Card */}
       <Card>
-        <CardHeader>
-          <CardTitle>買い時判定</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-5">
           <div className="space-y-1.5">
-            <label className="text-sm font-medium">ブランド</label>
+            <label htmlFor={brandInputId} className="text-sm font-medium text-foreground">
+              ブランド
+            </label>
             <Combobox
               value={activeBrand?.displayName ?? ''}
               onValueChange={(val: string | null) => {
                 const matched = categoryBrands.find((b) => b.displayName === val)
                 setSelectedBrand(matched ? matched.id : '')
-                setVerdict(null)
+                clearVerdict()
               }}
               onInputValueChange={setBrandSearch}
             >
-              <ComboboxInput placeholder="検索または新規登録..." showClear={true} />
+              <ComboboxInput
+                id={brandInputId}
+                placeholder="検索または新規登録..."
+                showClear={true}
+                className="h-10 w-full"
+              />
               <ComboboxContent className="min-w-(--anchor-width) w-auto">
                 <ComboboxList>
                   {filteredBrands.map((b) => (
-                    <ComboboxItem key={b.id} value={b.displayName}>{b.displayName}</ComboboxItem>
+                    <ComboboxItem key={b.id} value={b.displayName}>
+                      {b.displayName}
+                    </ComboboxItem>
                   ))}
                 </ComboboxList>
                 <ComboboxEmpty>
                   <div className="p-3 text-center space-y-2">
-                    <p className="text-sm text-muted-foreground">「{brandSearch}」は見つかりません</p>
+                    <p className="text-sm text-muted-foreground">
+                      「{brandSearch}」は見つかりません
+                    </p>
                     <Button
                       size="sm"
-                      className="w-full"
+                      className="w-full font-semibold"
                       onPointerDown={(e) => {
                         e.preventDefault()
                         setNewBrandName(brandSearch)
@@ -344,71 +447,88 @@ export default function ItemComparePage() {
             </Combobox>
           </div>
 
-          <div className="space-y-3 pt-2">
-            <h3 className="text-sm font-bold flex items-center gap-1.5">
-              <TrendingDown className="w-4 h-4 text-primary" />
-              {activeBrand ? 'このブランドの相場' : 'カテゴリ全体の相場'}
-            </h3>
+          <div className="space-y-3 border-t border-border/70 pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                <TrendingDown className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                {activeBrand ? 'このブランドの相場' : 'カテゴリ全体の相場'}
+              </h2>
+              {benchmarks.recordCount > 0 && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {benchmarks.recordCount}件の記録
+                </span>
+              )}
+            </div>
+
             {benchmarks.recordCount > 0 ? (
-              <div className="grid grid-cols-2 gap-3 animate-in fade-in zoom-in-95">
+              <div className="grid grid-cols-2 gap-3">
                 {latestRecord && (
-                  <div className="bg-primary/5 rounded-lg p-3 border border-primary/20 flex flex-col justify-between">
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1">
-                        <Calendar className="w-3 h-3" /> 直近 ({latestRecord.purchaseDate})
+                  <div className="rounded-xl border border-border bg-muted/50 p-3.5 flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0">
+                      <p className="text-xs font-medium text-muted-foreground flex items-center gap-1 tabular-nums">
+                        <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">直近 ({latestRecord.purchaseDate})</span>
                       </p>
                       {!activeBrand && (
-                        <p className="text-[10px] font-medium mb-0.5 line-clamp-2 opacity-80" title={latestRecord.formattedBrandName}>
+                        <p
+                          className="text-xs font-medium text-muted-foreground line-clamp-2"
+                          title={latestRecord.formattedBrandName}
+                        >
                           {latestRecord.formattedBrandName}
                         </p>
                       )}
-                      <p className="text-sm font-bold">
-                        ¥{latestRecord.priceWithoutTax} / {latestRecord.formattedQuantity}
+                      <p className="text-sm font-semibold text-foreground tabular-nums leading-snug">
+                        {formatYen(latestRecord.priceWithoutTax)} / {latestRecord.formattedQuantity}
                       </p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">
+                      <p className="text-xs font-medium text-muted-foreground tabular-nums">
                         単価: {latestRecord.unitPrice.toFixed(1)}円
                       </p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1 line-clamp-1">
-                        <Store className="w-3 h-3 shrink-0" />
-                        {latestRecord.storeName ?? '不明'}
+                      <p className="text-xs text-muted-foreground flex items-center gap-1 min-w-0">
+                        <Store className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{latestRecord.storeName ?? '不明'}</span>
                       </p>
                     </div>
                     <Button
-                      variant="secondary"
+                      variant="outline"
                       size="sm"
-                      className="w-full mt-2 h-7 text-xs"
+                      className="w-full h-8 text-xs font-medium"
                       onClick={() => applyBenchmark(latestRecord)}
                     >
                       反映
                     </Button>
                   </div>
                 )}
+
                 {lowestRecord && (
-                  <div className="bg-emerald-500/5 rounded-lg p-3 border border-emerald-500/20 flex flex-col justify-between">
-                    <div>
-                      <p className="text-xs text-emerald-600 dark:text-emerald-400 mb-1 flex items-center gap-1">
-                        <TrendingDown className="w-3 h-3" /> 最安 ({lowestRecord.purchaseDate})
+                  <div className="rounded-xl border border-positive-border bg-positive-soft p-3.5 text-positive-foreground flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0">
+                      <p className="text-xs font-medium text-positive-foreground flex items-center gap-1 tabular-nums">
+                        <TrendingDown className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">最安 ({lowestRecord.purchaseDate})</span>
                       </p>
                       {!activeBrand && (
-                        <p className="text-[10px] font-medium mb-0.5 line-clamp-2 text-emerald-700/80 dark:text-emerald-400/80" title={lowestRecord.formattedBrandName}>
+                        <p
+                          className="text-xs font-medium text-positive-foreground/80 line-clamp-2"
+                          title={lowestRecord.formattedBrandName}
+                        >
                           {lowestRecord.formattedBrandName}
                         </p>
                       )}
-                      <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                        ¥{lowestRecord.priceWithoutTax} / {lowestRecord.formattedQuantity}
+                      <p className="text-sm font-semibold text-positive-foreground tabular-nums leading-snug">
+                        {formatYen(lowestRecord.priceWithoutTax)} / {lowestRecord.formattedQuantity}
                       </p>
-                      <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5 font-bold">
+                      <p className="text-xs font-semibold text-positive-foreground tabular-nums">
                         単価: {lowestRecord.unitPrice.toFixed(1)}円
                       </p>
-                      <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5 flex items-center gap-1 line-clamp-1">
-                        <Store className="w-3 h-3 shrink-0" />
-                        {lowestRecord.storeName ?? '不明'}
+                      <p className="text-xs text-positive-foreground/80 flex items-center gap-1 min-w-0">
+                        <Store className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{lowestRecord.storeName ?? '不明'}</span>
                       </p>
                     </div>
                     <Button
-                      variant="secondary"
+                      variant="outline"
                       size="sm"
-                      className="w-full mt-2 h-7 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+                      className="w-full h-8 text-xs font-medium border-positive-border bg-card text-positive-foreground hover:bg-accent"
                       onClick={() => applyBenchmark(lowestRecord)}
                     >
                       反映
@@ -417,143 +537,180 @@ export default function ItemComparePage() {
                 )}
               </div>
             ) : (
-              <div className="bg-muted/50 rounded-lg p-4 text-center text-sm text-muted-foreground border">
+              <div className="rounded-xl border border-dashed border-border bg-muted/40 p-4 text-center text-xs text-muted-foreground">
                 過去の購入記録がありません
               </div>
             )}
           </div>
+        </CardContent>
+      </Card>
 
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">税抜価格</label>
-              <div className="relative">
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  placeholder="0"
-                  value={price}
-                  onChange={(e) => { setPrice(e.target.value); setCalcError(null); setVerdict(null) }}
-                  className="pr-8 text-right font-medium"
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">円</span>
-              </div>
+      {/* 3. Input Card */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base font-semibold">価格・内容量を入力</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor={priceInputId} className="text-sm font-medium text-foreground">
+              税抜価格
+            </label>
+            <InputGroup className="h-11">
+              <InputGroupInput
+                id={priceInputId}
+                type="number"
+                inputMode="numeric"
+                placeholder="0"
+                value={price}
+                onChange={(e) => {
+                  setPrice(e.target.value)
+                  setCalcError(null)
+                  clearVerdict()
+                }}
+                className="text-base font-semibold tabular-nums text-right"
+              />
+              <InputGroupAddon align="inline-end">
+                <InputGroupText className="text-sm font-medium">円</InputGroupText>
+              </InputGroupAddon>
+            </InputGroup>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={amountInputId} className="text-sm font-medium text-foreground">
+                {isPackMode ? '1単位内容量 × 入数' : '総内容量'}
+              </label>
+              {!category.packInputEnabled && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs font-medium text-primary"
+                  onClick={() => {
+                    const nextEnabled = !isPackMode
+                    setPackModeOverride({ itemId: category.id, enabled: nextEnabled })
+                    if (!nextEnabled) {
+                      setPackCountInput('')
+                    }
+                    setCalcError(null)
+                    clearVerdict()
+                  }}
+                >
+                  {isPackMode ? '単品入力に戻す' : 'まとめ買い（×入数）'}
+                </Button>
+              )}
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-sm font-medium">
-                  {isPackMode ? '1単位内容量 × 入数' : '総内容量'}
-                </label>
-                {!category.packInputEnabled && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs text-primary"
-                    onClick={() => {
-                      const nextEnabled = !isPackMode
-                      setPackModeOverride({ itemId: category.id, enabled: nextEnabled })
-                      if (!nextEnabled) {
-                        setPackCountInput('')
-                      }
-                      setCalcError(null)
-                      setVerdict(null)
-                    }}
-                  >
-                    {isPackMode ? '単品入力に戻す' : 'まとめ買い（×入数）'}
-                  </Button>
-                )}
-              </div>
-
-              {isPackMode ? (
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <Input
-                      type="number"
-                      step="any"
-                      inputMode="decimal"
-                      placeholder="1単位内容量"
-                      aria-label="1単位内容量"
-                      value={amount}
-                      onChange={(e) => { setAmount(e.target.value); setCalcError(null); setVerdict(null) }}
-                      className="pr-14 text-right font-medium"
-                    />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-xs pointer-events-none">
-                      {category.unitSuffix || '単位'}
-                    </span>
-                  </div>
-                  <span className="text-muted-foreground font-bold shrink-0">×</span>
-                  <div className="relative w-28 sm:w-32 shrink-0">
-                    <Input
-                      type="number"
-                      step="1"
-                      min="1"
-                      inputMode="numeric"
-                      placeholder="1"
-                      aria-label="入数"
-                      value={packCountInput}
-                      onChange={(e) => { setPackCountInput(e.target.value); setCalcError(null); setVerdict(null) }}
-                      className="pr-12 text-right font-medium"
-                    />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-xs pointer-events-none truncate max-w-[3.2rem]">
-                      {category.packUnitLabel || '個'}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="relative">
-                  <Input
+            {isPackMode ? (
+              <div className="flex items-center gap-2">
+                <InputGroup className="h-11 flex-1 min-w-0">
+                  <InputGroupInput
+                    id={amountInputId}
                     type="number"
                     step="any"
                     inputMode="decimal"
-                    placeholder="0"
+                    placeholder="1単位内容量"
+                    aria-label="1単位内容量"
                     value={amount}
-                    onChange={(e) => { setAmount(e.target.value); setCalcError(null); setVerdict(null) }}
-                    className="pr-14 text-right font-medium"
+                    onChange={(e) => {
+                      setAmount(e.target.value)
+                      setCalcError(null)
+                      clearVerdict()
+                    }}
+                    className="text-base font-semibold tabular-nums text-right"
                   />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm pointer-events-none">
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupText className="text-xs font-medium">
+                      {category.unitSuffix || '単位'}
+                    </InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+                <span className="text-muted-foreground font-semibold shrink-0" aria-hidden="true">
+                  ×
+                </span>
+                <InputGroup className="h-11 w-28 sm:w-32 shrink-0">
+                  <InputGroupInput
+                    type="number"
+                    step="1"
+                    min="1"
+                    inputMode="numeric"
+                    placeholder="1"
+                    aria-label="入数"
+                    value={packCountInput}
+                    onChange={(e) => {
+                      setPackCountInput(e.target.value)
+                      setCalcError(null)
+                      clearVerdict()
+                    }}
+                    className="text-base font-semibold tabular-nums text-right"
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupText className="text-xs font-medium max-w-[3.2rem] truncate">
+                      {category.packUnitLabel || '個'}
+                    </InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+              </div>
+            ) : (
+              <InputGroup className="h-11">
+                <InputGroupInput
+                  id={amountInputId}
+                  type="number"
+                  step="any"
+                  inputMode="decimal"
+                  placeholder="0"
+                  value={amount}
+                  onChange={(e) => {
+                    setAmount(e.target.value)
+                    setCalcError(null)
+                    clearVerdict()
+                  }}
+                  className="text-base font-semibold tabular-nums text-right"
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupText className="text-sm font-medium">
                     {category.unitSuffix || '単位'}
-                  </span>
-                </div>
-              )}
+                  </InputGroupText>
+                </InputGroupAddon>
+              </InputGroup>
+            )}
 
-              {packCountError && (
-                <p className="text-xs text-destructive font-medium">{packCountError}</p>
-              )}
+            {packCountError && (
+              <p className="text-xs text-negative-foreground font-medium">{packCountError}</p>
+            )}
 
-              {liveQuantityPreview && (
-                <p className="text-xs text-muted-foreground font-medium">
-                  合計: <span className="text-foreground">{liveQuantityPreview}</span>
-                </p>
-              )}
+            {liveQuantityPreview && (
+              <p className="text-xs text-muted-foreground font-medium tabular-nums">
+                合計: <span className="font-semibold text-foreground">{liveQuantityPreview}</span>
+              </p>
+            )}
 
-              {suggestedPacks.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {suggestedPacks.map((suggestion) => (
-                    <Button
-                      key={suggestion.key}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs px-2.5"
-                      onClick={() => applyPackValues(suggestion.unitAmount, suggestion.packCount)}
-                    >
-                      {suggestion.label}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {suggestedPacks.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {suggestedPacks.map((suggestion) => (
+                  <Button
+                    key={suggestion.key}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-full px-3 text-xs font-medium tabular-nums bg-secondary/60 hover:bg-accent hover:border-primary/30 hover:text-accent-foreground"
+                    onClick={() => applyPackValues(suggestion.unitAmount, suggestion.packCount)}
+                  >
+                    {suggestion.label}
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
 
           {calcError && !packCountError && (
-            <p className="text-sm text-destructive font-medium">{calcError}</p>
+            <p className="text-sm text-negative-foreground font-medium">{calcError}</p>
           )}
 
           <Button
             onClick={handleCalculate}
             disabled={!selectedBrand || !price || !amount || Boolean(packCountError)}
-            className="w-full mt-2 font-bold"
+            className="w-full h-11 font-semibold"
             size="lg"
           >
             計算して比較
@@ -561,106 +718,179 @@ export default function ItemComparePage() {
         </CardContent>
       </Card>
 
+      {/* 4. Verdict Card */}
       {verdict && (
-        <Card className={verdict.status === 'cheaper' ? 'bg-emerald-500/10 border-emerald-500/20' : (verdict.status === 'first_record' || verdict.status === 'same') ? '' : 'bg-destructive/5 border-destructive/20'}>
-          <CardContent className="pt-6 text-center space-y-4">
+        <Card
+          className={
+            verdict.status === 'cheaper'
+              ? 'bg-positive-soft border border-positive-border ring-0'
+              : verdict.status === 'more_expensive'
+                ? 'bg-negative-soft border border-negative-border ring-0'
+                : verdict.status === 'first_record'
+                  ? 'bg-card border border-primary/20 ring-0'
+                  : 'bg-card border border-border ring-0'
+          }
+        >
+          <CardContent className="py-2 text-center space-y-4">
             {verdict.status === 'first_record' ? (
               <>
-                <div className="flex justify-center mb-2">
-                  <div className="bg-primary/10 p-3 rounded-full">
-                    <Store className="w-10 h-10 text-primary" />
+                <div className="flex flex-col items-center gap-2.5">
+                  <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-accent text-primary">
+                    <Tag className="size-6 shrink-0" aria-hidden="true" />
                   </div>
+                  <span className="inline-flex items-center rounded-full bg-accent px-3 py-0.5 text-xs font-semibold text-accent-foreground">
+                    初回登録
+                  </span>
                 </div>
-                <div className="space-y-1 pb-2">
-                  <p className="text-sm font-bold text-primary">初めての登録です</p>
-                  <h2 className="text-2xl font-black tracking-tight">相場の基準として記録しましょう</h2>
+                <div className="space-y-1">
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                    相場の基準として記録しましょう
+                  </h2>
                 </div>
-                <div className="py-4 px-4 rounded-xl bg-background/50 border">
-                  <p className="text-xs text-muted-foreground mb-1">今回の単価 ({verdict.baseUnitLabel}あたり)</p>
-                  <p className="font-bold text-2xl">{verdict.currentUnitPrice.toFixed(1)}<span className="text-base font-normal text-muted-foreground">円</span></p>
+                <div className="rounded-xl bg-card border border-border/80 px-4 py-4">
+                  <p className="text-xs text-muted-foreground mb-1">
+                    今回の単価 ({verdict.baseUnitLabel}あたり)
+                  </p>
+                  <p className="text-2xl font-bold text-foreground tabular-nums">
+                    {verdict.currentUnitPrice.toFixed(1)}
+                    <span className="ml-0.5 text-sm font-medium text-muted-foreground">円</span>
+                  </p>
                 </div>
               </>
-            ) : (() => {
-              const labels = getComparisonLabels(verdict)
-              return (
-                <>
-                  <div className="flex justify-center mb-2">
-                    {verdict.status === 'cheaper' ? (
-                      <div className="bg-emerald-500/20 p-3 rounded-full">
-                        <CheckCircle2 className="w-10 h-10 text-emerald-500" />
-                      </div>
-                    ) : verdict.status === 'same' ? (
-                      <div className="bg-muted p-3 rounded-full">
-                        <CheckCircle2 className="w-10 h-10 text-muted-foreground" />
-                      </div>
-                    ) : (
-                      <div className="bg-destructive/20 p-3 rounded-full">
-                        <AlertCircle className="w-10 h-10 text-destructive" />
-                      </div>
-                    )}
-                  </div>
+            ) : (
+              (() => {
+                const labels = getComparisonLabels(verdict)
+                const roundedTotalDiff = Math.round(Math.abs(verdict.totalDiff)).toLocaleString(
+                  'ja-JP'
+                )
 
-                  <div className="space-y-1 pb-2">
-                    <p className={`text-sm font-bold ${verdict.status === 'cheaper' ? 'text-emerald-600' : verdict.status === 'same' ? 'text-muted-foreground' : 'text-destructive'}`}>
-                      {verdict.status === 'cheaper' ? '✨ 買い時です！' : verdict.status === 'same' ? labels.sameHeadline : '⚠️ ちょっと待って！'}
-                    </p>
-                    <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-                      {verdict.status === 'cheaper'
-                        ? `${labels.subject}実質 ${verdict.totalDiff.toFixed(0)}円 お得`
-                        : verdict.status === 'same'
-                          ? '差額なし'
-                          : `${labels.subject}実質 ${Math.abs(verdict.totalDiff).toFixed(0)}円 割高`}
-                    </h2>
-                    {verdict.usedAllTimeFallback && (
-                      <p className="text-xs text-muted-foreground">
-                        ※ 過去1年内に記録がないため全期間最安と比較しています
-                      </p>
-                    )}
-                  </div>
+                return (
+                  <>
+                    <div className="flex flex-col items-center gap-2.5">
+                      {verdict.status === 'cheaper' ? (
+                        <>
+                          <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-positive/12 text-positive">
+                            <CheckCircle2 className="size-6 shrink-0" aria-hidden="true" />
+                          </div>
+                          <span className="inline-flex items-center rounded-full bg-positive/12 px-3 py-0.5 text-xs font-semibold text-positive-foreground">
+                            買い時です
+                          </span>
+                        </>
+                      ) : verdict.status === 'same' ? (
+                        <>
+                          <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                            <Scale className="size-6 shrink-0" aria-hidden="true" />
+                          </div>
+                          <span className="inline-flex items-center rounded-full bg-muted px-3 py-0.5 text-xs font-semibold text-muted-foreground">
+                            相場と同等
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-negative/12 text-negative">
+                            <AlertCircle className="size-6 shrink-0" aria-hidden="true" />
+                          </div>
+                          <span className="inline-flex items-center rounded-full bg-negative/12 px-3 py-0.5 text-xs font-semibold text-negative-foreground">
+                            やや割高です
+                          </span>
+                        </>
+                      )}
+                    </div>
 
-                  <div className="py-4 px-4 rounded-xl bg-background/50 border space-y-3">
-                    <div className="grid grid-cols-2 gap-4 divide-x">
-                      <div>
-                        <p className="text-xs text-muted-foreground mb-1">今回の単価</p>
-                        <p className="font-bold text-lg">{verdict.currentUnitPrice.toFixed(1)}<span className="text-sm font-normal text-muted-foreground">円</span></p>
-                        {Math.abs(verdict.unitDiff) >= 0.05 && (
-                          <p className="text-[10px] text-muted-foreground mt-0.5">
-                            ({verdict.baseUnitLabel}あたり {Math.abs(verdict.unitDiff).toFixed(1)}円 {verdict.unitDiff > 0 ? '安い' : '高い'})
+                    <div className="space-y-1">
+                      {verdict.status === 'same' && (
+                        <p className="text-xs font-medium text-muted-foreground">
+                          {labels.sameHeadline}
+                        </p>
+                      )}
+                      <h2
+                        className={`text-xl sm:text-2xl font-bold tracking-tight tabular-nums ${
+                          verdict.status === 'cheaper'
+                            ? 'text-positive-foreground'
+                            : verdict.status === 'more_expensive'
+                              ? 'text-negative-foreground'
+                              : 'text-foreground'
+                        }`}
+                      >
+                        {verdict.status === 'cheaper'
+                          ? `${labels.subject}実質 ${roundedTotalDiff}円 お得`
+                          : verdict.status === 'same'
+                            ? '差額なし'
+                            : `${labels.subject}実質 ${roundedTotalDiff}円 割高`}
+                      </h2>
+                      {verdict.usedAllTimeFallback && (
+                        <p className="text-xs text-muted-foreground">
+                          ※ 過去1年内に記録がないため全期間最安と比較しています
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl bg-card border border-border/80 px-4 py-4 space-y-3">
+                      <div className="grid grid-cols-2 gap-4 divide-x divide-border/80">
+                        <div>
+                          <p className="text-xs text-muted-foreground mb-1">今回の単価</p>
+                          <p className="text-lg font-bold text-foreground tabular-nums">
+                            {verdict.currentUnitPrice.toFixed(1)}
+                            <span className="ml-0.5 text-xs font-medium text-muted-foreground">
+                              円
+                            </span>
                           </p>
+                          {Math.abs(verdict.unitDiff) >= 0.05 && (
+                            <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
+                              ({verdict.baseUnitLabel}あたり{' '}
+                              {Math.abs(verdict.unitDiff).toFixed(1)}円{' '}
+                              {verdict.unitDiff > 0 ? '安い' : '高い'})
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <p className="text-xs text-muted-foreground mb-1">
+                            {labels.referencePriceLabel}
+                          </p>
+                          <p className="text-lg font-bold text-foreground tabular-nums">
+                            {verdict.referenceUnitPrice.toFixed(1)}
+                            <span className="ml-0.5 text-xs font-medium text-muted-foreground">
+                              円
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-border/70 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                        {verdict.subMetrics.latest && (
+                          <span>直近: {verdict.subMetrics.latest.unitPrice.toFixed(1)}円</span>
+                        )}
+                        {verdict.subMetrics.avg3 && (
+                          <span>
+                            直近{verdict.subMetrics.avg3.sampleCount}件平均:{' '}
+                            {verdict.subMetrics.avg3.unitPrice.toFixed(1)}円
+                          </span>
+                        )}
+                        {verdict.subMetrics.min1y && (
+                          <span>
+                            {verdict.subMetrics.min1y.usedAllTimeFallback
+                              ? '全期間最安'
+                              : '過去1年最安'}
+                            : {verdict.subMetrics.min1y.unitPrice.toFixed(1)}円
+                          </span>
                         )}
                       </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground mb-1">{labels.referencePriceLabel}</p>
-                        <p className="font-bold text-lg">{verdict.referenceUnitPrice.toFixed(1)}<span className="text-sm font-normal text-muted-foreground">円</span></p>
-                      </div>
-                    </div>
 
-                    <div className="pt-2 border-t flex flex-wrap justify-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-                      {verdict.subMetrics.latest && (
-                        <span>直近: {verdict.subMetrics.latest.unitPrice.toFixed(1)}円</span>
-                      )}
-                      {verdict.subMetrics.avg3 && (
-                        <span>直近{verdict.subMetrics.avg3.sampleCount}件平均: {verdict.subMetrics.avg3.unitPrice.toFixed(1)}円</span>
-                      )}
-                      {verdict.subMetrics.min1y && (
-                        <span>
-                          {verdict.subMetrics.min1y.usedAllTimeFallback ? '全期間最安' : '過去1年最安'}: {verdict.subMetrics.min1y.unitPrice.toFixed(1)}円
-                        </span>
+                      {verdict.status === 'more_expensive' && verdict.referenceStore && (
+                        <div className="pt-3 border-t border-negative-border">
+                          <p className="text-sm text-negative-foreground font-semibold flex items-center justify-center gap-1.5">
+                            <Store className="size-4 shrink-0" aria-hidden="true" />
+                            <span>
+                              {labels.referenceStoreLabel}: {verdict.referenceStore.name ?? '不明'}
+                            </span>
+                          </p>
+                        </div>
                       )}
                     </div>
-
-                    {verdict.status === 'more_expensive' && verdict.referenceStore && (
-                      <div className="pt-3 border-t border-destructive/20 mt-3">
-                        <p className="text-sm text-destructive font-bold flex items-center justify-center gap-1.5">
-                          <Store className="w-4 h-4" />
-                          {labels.referenceStoreLabel}: {verdict.referenceStore.name ?? '不明'}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )
-            })()}
+                  </>
+                )
+              })()
+            )}
 
             <Dialog
               open={isRecordModalOpen}
@@ -671,21 +901,31 @@ export default function ItemComparePage() {
             >
               <DialogTrigger
                 render={
-                  <Button className="w-full font-bold" size="lg" variant={verdict.status === 'cheaper' ? 'default' : 'secondary'}>
+                  <Button
+                    className="w-full h-11 font-semibold"
+                    size="lg"
+                    variant={
+                      verdict.status === 'cheaper' || verdict.status === 'first_record'
+                        ? 'default'
+                        : 'outline'
+                    }
+                  >
                     この価格で記録する
-                    <ArrowRight className="w-4 h-4 ml-2" />
+                    <ArrowRight className="size-4" data-icon="inline-end" aria-hidden="true" />
                   </Button>
                 }
               />
               <DialogContent className="sm:max-w-md rounded-2xl">
                 <DialogHeader>
-                  <DialogTitle>購入記録の保存</DialogTitle>
+                  <DialogTitle className="font-semibold">購入記録の保存</DialogTitle>
                 </DialogHeader>
-                <div className="space-y-4 mt-4">
-                  <div className="bg-primary/5 p-4 rounded-xl border flex justify-between items-center gap-3">
-                    <div>
-                      <p className="text-sm font-bold text-primary">{activeBrand?.displayName ?? ''}</p>
-                      <p className="text-xs text-primary/80">
+                <div className="space-y-4 mt-2">
+                  <div className="rounded-xl border border-positive-border/70 bg-accent/60 p-4 flex justify-between items-center gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-semibold text-foreground truncate">
+                        {activeBrand?.displayName ?? ''}
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
                         {formatQuantityDisplay({
                           unitAmount: verdict.unitAmount,
                           packCount: verdict.packCount,
@@ -696,36 +936,60 @@ export default function ItemComparePage() {
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="font-black text-xl text-primary">¥{price}</p>
+                      <p className="text-xl font-bold text-primary tabular-nums">
+                        {formatYen(parseFloat(price))}
+                      </p>
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-sm font-medium flex items-center gap-1"><Store className="w-4 h-4" /> 店舗</label>
-                    <Select value={recordStore} onValueChange={(val) => setRecordStore(val as string)} items={stores.map((s) => ({ value: s.id, label: s.name }))}>
-                      <SelectTrigger className="w-full">
+                    <label
+                      htmlFor={recordStoreId}
+                      className="text-sm font-medium text-foreground flex items-center gap-1.5"
+                    >
+                      <Store className="size-4 text-muted-foreground" aria-hidden="true" />
+                      店舗
+                    </label>
+                    <Select
+                      value={recordStore}
+                      onValueChange={(val) => setRecordStore(val as string)}
+                      items={stores.map((s) => ({ value: s.id, label: s.name }))}
+                    >
+                      <SelectTrigger id={recordStoreId} className="w-full h-10">
                         <SelectValue placeholder="選択してください" />
                       </SelectTrigger>
                       <SelectContent className="min-w-(--anchor-width) w-auto">
-                        {stores.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+                        {stores.map((s) => (
+                          <SelectItem key={s.id} value={s.id}>
+                            {s.name}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-sm font-medium flex items-center gap-1"><Calendar className="w-4 h-4" /> 購入日</label>
+                    <label
+                      htmlFor={recordDateId}
+                      className="text-sm font-medium text-foreground flex items-center gap-1.5"
+                    >
+                      <Calendar className="size-4 text-muted-foreground" aria-hidden="true" />
+                      購入日
+                    </label>
                     <Input
+                      id={recordDateId}
                       type="date"
                       value={recordDate}
                       onChange={(e) => setRecordDate(e.target.value)}
+                      className="h-10 tabular-nums"
                     />
                   </div>
 
                   {saveError && (
-                    <p className="text-sm text-destructive font-medium">{saveError}</p>
+                    <p className="text-sm text-negative-foreground font-medium">{saveError}</p>
                   )}
 
-                  <Button onClick={handleSaveRecord} className="w-full mt-2 font-bold" size="lg">
+                  <Button onClick={handleSaveRecord} className="w-full h-10 font-semibold" size="lg">
                     保存する
                   </Button>
                 </div>
@@ -735,6 +999,7 @@ export default function ItemComparePage() {
         </Card>
       )}
 
+      {/* 5. Add Brand Dialog */}
       <Dialog
         open={isAddBrandModalOpen}
         onOpenChange={(open) => {
@@ -748,27 +1013,38 @@ export default function ItemComparePage() {
       >
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
-            <DialogTitle>ブランドの新規登録</DialogTitle>
+            <DialogTitle className="font-semibold">ブランドの新規登録</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 mt-4">
+          <div className="space-y-4 mt-2">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">カテゴリ</label>
-              <div className="p-3 bg-muted rounded-md text-sm">
+              <span className="text-sm font-medium text-foreground">カテゴリ</span>
+              <div className="rounded-lg border border-border/60 bg-muted/60 px-3 py-2 text-sm font-medium text-foreground">
                 {category.name}
               </div>
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">ブランド名</label>
+              <label htmlFor={newBrandNameId} className="text-sm font-medium text-foreground">
+                ブランド名
+              </label>
               <Input
+                id={newBrandNameId}
                 value={newBrandName}
                 onChange={(e) => setNewBrandName(e.target.value)}
                 placeholder="例: セブンプレミアム"
+                className="h-10"
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">パッケージタイプ（任意）</label>
-              <Select value={newBrandPackageType} onValueChange={(val) => setNewBrandPackageType((val ?? 'none') as 'none' | PackageTypeValue)}>
-                <SelectTrigger className="w-full">
+              <label htmlFor={newBrandPackageId} className="text-sm font-medium text-foreground">
+                パッケージタイプ（任意）
+              </label>
+              <Select
+                value={newBrandPackageType}
+                onValueChange={(val) =>
+                  setNewBrandPackageType((val ?? 'none') as 'none' | PackageTypeValue)
+                }
+              >
+                <SelectTrigger id={newBrandPackageId} className="w-full h-10">
                   <SelectValue placeholder="選択してください" />
                 </SelectTrigger>
                 <SelectContent className="min-w-(--anchor-width) w-auto">
@@ -780,19 +1056,31 @@ export default function ItemComparePage() {
               </Select>
             </div>
             {brandAddError && (
-              <p className="text-sm text-destructive font-medium">{brandAddError}</p>
+              <p className="text-sm text-negative-foreground font-medium">{brandAddError}</p>
             )}
             <Button
               onClick={handleAddBrand}
-              className="w-full mt-2 font-bold"
+              className="w-full h-10 font-semibold"
               size="lg"
               disabled={!newBrandName.trim() || isAddingBrand}
             >
-              {isAddingBrand ? <Loader2 className="w-5 h-5 animate-spin" /> : '登録する'}
+              {isAddingBrand ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : (
+                '登録する'
+              )}
             </Button>
           </div>
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+export default function ItemComparePage() {
+  return (
+    <Suspense fallback={<ItemCompareLoading />}>
+      <ItemCompareContent />
+    </Suspense>
   )
 }
