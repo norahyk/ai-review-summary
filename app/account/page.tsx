@@ -1,32 +1,22 @@
 import AccountForm from './account-form'
 import { AuthGuard } from '@/components/auth/auth-guard'
-import { ArrowLeft } from 'lucide-react'
-import Link from 'next/link'
+import { SubpageHeader } from '@/components/layout/subpage-header'
+import { Card } from '@/components/ui/card'
 
 export default function Account() {
   return (
     <AuthGuard>
-      <div className="min-h-screen bg-slate-50/70 py-10 px-4 sm:px-6">
-        <div className="max-w-md mx-auto">
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 sm:p-8">
-            <div className="mb-6 text-center relative">
-              <Link
-                href="/"
-                className="absolute left-0 top-0 bottom-0 my-auto h-10 w-10 flex items-center justify-center rounded-full hover:bg-slate-100 transition-colors"
-              >
-                <ArrowLeft className="w-5 h-5 text-slate-500" />
-              </Link>
-              <h1 className="text-xl font-bold text-slate-800 tracking-tight">
-                アカウント設定
-              </h1>
-              <p className="text-xs text-slate-500 mt-1">
-                プロフィール情報や世帯（招待コード）の設定
-              </p>
-            </div>
-
+      <div className="min-h-screen bg-background pb-16">
+        <SubpageHeader
+          title="アカウント設定"
+          subtitle="プロフィール・世帯（招待コード）の管理"
+          backHref="/"
+        />
+        <main className="mx-auto w-full max-w-lg px-4 py-6">
+          <Card className="p-5 sm:p-6">
             <AccountForm />
-          </div>
-        </div>
+          </Card>
+        </main>
       </div>
     </AuthGuard>
   )
