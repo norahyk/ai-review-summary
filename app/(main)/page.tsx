@@ -35,7 +35,7 @@ export default function CategorySelectionPage() {
               {group.categories.map((category) => (
                 <Link key={category.id} href={`/items/${category.id}`} className="block">
                   <Card className="hover:bg-muted/50 hover:border-primary/50 transition-all flex flex-col items-center justify-center p-6 h-32 text-center rounded-2xl cursor-pointer active:scale-95 duration-200">
-                    <DynamicIcon name={category.iconName || 'Box'} className="w-10 h-10 mb-3 text-primary" />
+                    <DynamicIcon name={category.iconName} className="w-10 h-10 mb-3 text-primary" />
                     <span className="font-bold text-sm">{category.name}</span>
                   </Card>
                 </Link>

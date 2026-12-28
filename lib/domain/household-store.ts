@@ -1,9 +1,10 @@
+import { normalizeCategoryIconName } from './category-icons'
 import { createPriceBook, type PriceBook } from './price-book'
 import type {
   Brand,
   HouseholdSnapshot,
   Item,
-  ItemPackSettingsPatch,
+  ItemSettingsPatch,
   NewBrandInput,
   NewItemInput,
   NewPurchaseRecordInput,
@@ -27,7 +28,7 @@ export class PurchaseRecordNotFoundError extends Error {
 export interface HouseholdRepository {
   fetchSnapshot(householdId: string): Promise<HouseholdSnapshot>
   createItem(householdId: string, input: NewItemInput): Promise<Item>
-  updateItem(householdId: string, itemId: string, patch: ItemPackSettingsPatch): Promise<Item>
+  updateItem(householdId: string, itemId: string, patch: ItemSettingsPatch): Promise<Item>
   deleteItemCascade(householdId: string, itemId: string): Promise<void>
   createBrand(householdId: string, input: NewBrandInput): Promise<Brand>
   deleteBrandCascade(householdId: string, brandId: string): Promise<void>
@@ -51,6 +52,56 @@ export type HouseholdCreateResult<T> = HouseholdMutationResult<T>
 export type HouseholdDeleteResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly error: string }
+
+export type NormalizedNewItemPayload = {
+  readonly name: string
+  readonly icon_name: string | null
+  readonly location: string | null
+  readonly base_unit_label: string
+  readonly base_unit_value: number
+  readonly pack_input_enabled: boolean
+  readonly pack_unit_label: string | null
+}
+
+export type NormalizedItemSettingsPatch = {
+  readonly icon_name?: string | null
+  readonly location?: string | null
+  readonly pack_input_enabled: boolean
+  readonly pack_unit_label: string | null
+}
+
+function normalizeOptionalText(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed : null
+}
+
+export function normalizeNewItemPayload(input: NewItemInput): NormalizedNewItemPayload {
+  return {
+    name: input.name.trim(),
+    icon_name: normalizeCategoryIconName(input.icon_name),
+    location: normalizeOptionalText(input.location),
+    base_unit_label: input.base_unit_label.trim(),
+    base_unit_value: Number(input.base_unit_value),
+    pack_input_enabled: input.pack_input_enabled === true,
+    pack_unit_label: normalizeOptionalText(input.pack_unit_label),
+  }
+}
+
+export function normalizeItemSettingsPatch(
+  patch: ItemSettingsPatch
+): NormalizedItemSettingsPatch {
+  return {
+    ...(patch.icon_name !== undefined
+      ? { icon_name: normalizeCategoryIconName(patch.icon_name) }
+      : {}),
+    ...(patch.location !== undefined
+      ? { location: normalizeOptionalText(patch.location) }
+      : {}),
+    pack_input_enabled: patch.pack_input_enabled === true,
+    pack_unit_label: normalizeOptionalText(patch.pack_unit_label),
+  }
+}
 
 export type NormalizedPurchaseRecordPayload = Omit<PurchaseRecord, 'id'>
 
@@ -92,7 +143,7 @@ export interface HouseholdStore {
   syncAuth(authLoading: boolean, householdId: string | null): Promise<void>
   refetch(): Promise<void>
   addItem(input: NewItemInput): Promise<HouseholdCreateResult<Item>>
-  updateItem(itemId: string, patch: ItemPackSettingsPatch): Promise<HouseholdMutationResult<Item>>
+  updateItem(itemId: string, patch: ItemSettingsPatch): Promise<HouseholdMutationResult<Item>>
   deleteItem(itemId: string): Promise<HouseholdDeleteResult>
   addBrand(input: NewBrandInput): Promise<HouseholdCreateResult<Brand>>
   deleteBrand(brandId: string): Promise<HouseholdDeleteResult>
@@ -132,11 +183,6 @@ function extractErrorMessage(error: unknown, fallback: string): string {
     return error.message
   }
   return fallback
-}
-
-function normalizePackUnitLabel(label: string | null | undefined): string | null {
-  const trimmed = label?.trim()
-  return trimmed ? trimmed : null
 }
 
 // --- Pure immutable snapshot transitions ---
@@ -444,7 +490,7 @@ export function createHouseholdStore(
       )
     },
 
-    updateItem(itemId: string, patch: ItemPackSettingsPatch) {
+    updateItem(itemId: string, patch: ItemSettingsPatch) {
       return runMutation(
         'カテゴリの更新に失敗しました。通信状況を確認して再度お試しください。',
         (hid) => repository.updateItem(hid, itemId, patch),
@@ -576,19 +622,13 @@ export function createInMemoryHouseholdRepository(
     async createItem(householdId: string, input: NewItemInput) {
       const created: Item = {
         id: `item-${nextId++}`,
-        name: input.name.trim(),
-        icon_name: input.icon_name ?? null,
-        location: input.location ?? null,
-        base_unit_label: input.base_unit_label.trim(),
-        base_unit_value: Number(input.base_unit_value),
-        pack_input_enabled: input.pack_input_enabled === true,
-        pack_unit_label: normalizePackUnitLabel(input.pack_unit_label),
+        ...normalizeNewItemPayload(input),
       }
       households.set(householdId, applyAddItem(getOrCreate(householdId), created))
       return { ...created }
     },
 
-    async updateItem(householdId: string, itemId: string, patch: ItemPackSettingsPatch) {
+    async updateItem(householdId: string, itemId: string, patch: ItemSettingsPatch) {
       const snapshot = getOrCreate(householdId)
       const existing = snapshot.items.find((item) => item.id === itemId)
       if (!existing) {
@@ -596,11 +636,7 @@ export function createInMemoryHouseholdRepository(
       }
       const updated: Item = {
         ...existing,
-        ...(patch.location !== undefined
-          ? { location: normalizePackUnitLabel(patch.location) }
-          : {}),
-        pack_input_enabled: patch.pack_input_enabled === true,
-        pack_unit_label: normalizePackUnitLabel(patch.pack_unit_label),
+        ...normalizeItemSettingsPatch(patch),
       }
       households.set(householdId, applyUpdateItem(snapshot, updated))
       return { ...updated }

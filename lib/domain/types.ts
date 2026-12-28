@@ -45,7 +45,8 @@ export type Item = {
   pack_unit_label?: string | null
 }
 
-export type ItemPackSettingsPatch = {
+export type ItemSettingsPatch = {
+  readonly icon_name?: string | null
   readonly location?: string | null
   readonly pack_input_enabled: boolean
   readonly pack_unit_label: string | null

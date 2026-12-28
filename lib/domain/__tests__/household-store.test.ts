@@ -2,9 +2,12 @@ import { describe, expect, it } from 'bun:test'
 import {
   createHouseholdStore,
   createInMemoryHouseholdRepository,
+  normalizeItemSettingsPatch,
+  normalizeNewItemPayload,
   PurchaseRecordNotFoundError,
   type HouseholdRepository,
   type HouseholdSnapshot,
+  type ItemSettingsPatch,
 } from '../index'
 
 function createDeferred<T>() {
@@ -975,5 +978,189 @@ describe('HouseholdStore pack settings & record breakdown support', () => {
       brandId: 'brand-elleair',
     })!
     expect(tpWs.benchmarks.latest?.formattedQuantity).toBe('400m')
+  })
+})
+
+describe('HouseholdStore category icon support', () => {
+  it('persists and normalizes icon_name on addItem and exposes it on PriceBook category summaries', async () => {
+    const repo = createInMemoryHouseholdRepository({ 'hh-a': SEED_HOUSEHOLD_A })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    const withIcon = await store.addItem({
+      name: '歯ブラシ',
+      icon_name: 'Toothbrush',
+      location: '洗面',
+      base_unit_label: '1個',
+      base_unit_value: 1,
+    })
+    expect(withIcon.ok).toBe(true)
+    if (!withIcon.ok) return
+    expect(withIcon.data.icon_name).toBe('Toothbrush')
+
+    const withAlias = await store.addItem({
+      name: '浴室洗剤',
+      icon_name: '  Wand2 ',
+      location: 'お風呂',
+      base_unit_label: '100ml',
+      base_unit_value: 100,
+    })
+    expect(withAlias.ok).toBe(true)
+    if (!withAlias.ok) return
+    expect(withAlias.data.icon_name).toBe('WandSparkles')
+
+    const withBlank = await store.addItem({
+      name: 'キッチン袋',
+      icon_name: '   ',
+      location: 'キッチン',
+      base_unit_label: '1個',
+      base_unit_value: 1,
+    })
+    expect(withBlank.ok).toBe(true)
+    if (!withBlank.ok) return
+    expect(withBlank.data.icon_name).toBeNull()
+
+    const groups = store.getState().priceBook.listCategoryGroups()
+    const findSummary = (id: string) =>
+      groups.flatMap((g) => g.categories).find((c) => c.id === id)
+
+    expect(findSummary(withIcon.data.id)?.iconName).toBe('Toothbrush')
+    expect(findSummary(withAlias.data.id)?.iconName).toBe('WandSparkles')
+    expect(findSummary(withBlank.data.id)?.iconName).toBeNull()
+    expect(
+      store.getState().priceBook.getCategoryWorkspace(withIcon.data.id)?.category.iconName
+    ).toBe('Toothbrush')
+  })
+
+  it('updates icon_name, resets to null, and preserves existing/unknown icon_name when omitted on updateItem', async () => {
+    const repo = createInMemoryHouseholdRepository({
+      'hh-a': {
+        ...SEED_HOUSEHOLD_A,
+        items: [
+          ...(SEED_HOUSEHOLD_A.items ?? []),
+          {
+            id: 'item-legacy-unknown',
+            name: 'レガシーカテゴリ',
+            icon_name: 'CustomLegacyIcon',
+            location: 'その他',
+            base_unit_label: '1個',
+            base_unit_value: 1,
+          },
+        ],
+      },
+    })
+    const store = createHouseholdStore(repo)
+    await store.syncAuth(false, 'hh-a')
+
+    // 1. Update icon_name to a canonical icon -> reflects in snapshot, repo, and PriceBook
+    const setIconRes = await store.updateItem('item-detergent', {
+      icon_name: 'Droplet',
+      location: 'キッチン',
+      pack_input_enabled: false,
+      pack_unit_label: null,
+    })
+    expect(setIconRes.ok).toBe(true)
+    if (!setIconRes.ok) return
+    expect(setIconRes.data.icon_name).toBe('Droplet')
+    expect(
+      repo.getStoredSnapshot('hh-a').items.find((i) => i.id === 'item-detergent')?.icon_name
+    ).toBe('Droplet')
+    expect(
+      store.getState().priceBook.getCategoryWorkspace('item-detergent')?.category.iconName
+    ).toBe('Droplet')
+    // Existing brands and records remain intact
+    expect(store.getState().snapshot.brands.some((b) => b.id === 'brand-cucute')).toBe(true)
+    expect(store.getState().snapshot.records.some((r) => r.id === 'rec-detergent-1')).toBe(true)
+
+    // 2. Reset icon_name to null explicitly
+    const resetRes = await store.updateItem('item-detergent', {
+      icon_name: null,
+      location: 'キッチン',
+      pack_input_enabled: false,
+      pack_unit_label: null,
+    })
+    expect(resetRes.ok).toBe(true)
+    if (!resetRes.ok) return
+    expect(resetRes.data.icon_name).toBeNull()
+    expect(
+      store
+        .getState()
+        .priceBook.listCategoryGroups()
+        .flatMap((g) => g.categories)
+        .find((c) => c.id === 'item-detergent')?.iconName
+    ).toBeNull()
+
+    // 3. Omit icon_name (undefined) when editing other fields -> preserves unknown legacy icon_name
+    const preserveRes = await store.updateItem('item-legacy-unknown', {
+      location: 'キッチン',
+      pack_input_enabled: true,
+      pack_unit_label: '個',
+    })
+    expect(preserveRes.ok).toBe(true)
+    if (!preserveRes.ok) return
+    expect(preserveRes.data.icon_name).toBe('CustomLegacyIcon')
+    expect(preserveRes.data.location).toBe('キッチン')
+    expect(
+      repo.getStoredSnapshot('hh-a').items.find((i) => i.id === 'item-legacy-unknown')?.icon_name
+    ).toBe('CustomLegacyIcon')
+
+    // 4. Updating with legacy alias canonicalizes it
+    const aliasUpdateRes = await store.updateItem('item-shampoo', {
+      icon_name: 'Wand2',
+      location: 'お風呂',
+      pack_input_enabled: false,
+      pack_unit_label: null,
+    })
+    expect(aliasUpdateRes.ok).toBe(true)
+    if (!aliasUpdateRes.ok) return
+    expect(aliasUpdateRes.data.icon_name).toBe('WandSparkles')
+  })
+
+  it('normalizes new item payloads and item settings patches consistently across repositories', () => {
+    expect(
+      normalizeNewItemPayload({
+        name: '  食器洗剤  ',
+        icon_name: '  Wand2 ',
+        location: '   ',
+        base_unit_label: ' 100ml ',
+        base_unit_value: 100,
+        pack_input_enabled: true,
+        pack_unit_label: '  本  ',
+      })
+    ).toEqual({
+      name: '食器洗剤',
+      icon_name: 'WandSparkles',
+      location: null,
+      base_unit_label: '100ml',
+      base_unit_value: 100,
+      pack_input_enabled: true,
+      pack_unit_label: '本',
+    })
+
+    const omitOptionalPatch: ItemSettingsPatch = {
+      pack_input_enabled: false,
+      pack_unit_label: '   ',
+    }
+    const normalizedOmit = normalizeItemSettingsPatch(omitOptionalPatch)
+    expect(normalizedOmit).toEqual({
+      pack_input_enabled: false,
+      pack_unit_label: null,
+    })
+    expect('icon_name' in normalizedOmit).toBe(false)
+    expect('location' in normalizedOmit).toBe(false)
+
+    expect(
+      normalizeItemSettingsPatch({
+        icon_name: '  Droplet ',
+        location: '  キッチン ',
+        pack_input_enabled: true,
+        pack_unit_label: ' ロール ',
+      })
+    ).toEqual({
+      icon_name: 'Droplet',
+      location: 'キッチン',
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
   })
 })

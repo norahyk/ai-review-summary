@@ -206,6 +206,23 @@ export async function getDocument(
   return (await res.json()) as FirestoreDocument
 }
 
+export async function listDocuments(
+  projectId: string,
+  collectionPath: string
+): Promise<FirestoreDocument[]> {
+  const res = await fetch(firestoreDocUrl(projectId, collectionPath), {
+    method: 'GET',
+    headers: ADMIN_AUTH_HEADERS,
+  })
+
+  if (res.status === 404) {
+    return []
+  }
+  await assertOkResponse(res, `List Firestore documents ${collectionPath}`)
+  const json = (await res.json()) as { documents?: FirestoreDocument[] }
+  return json.documents ?? []
+}
+
 export async function deleteDocument(projectId: string, docPath: string): Promise<void> {
   const res = await fetch(firestoreDocUrl(projectId, docPath), {
     method: 'DELETE',
@@ -236,6 +253,14 @@ export function readStringField(
   const field = doc?.fields?.[fieldName]
   if (!field || !('stringValue' in field)) return undefined
   return field.stringValue
+}
+
+export function isNullField(
+  doc: FirestoreDocument | null,
+  fieldName: string
+): boolean {
+  const field = doc?.fields?.[fieldName]
+  return Boolean(field && 'nullValue' in field)
 }
 
 export function readTimestampField(
