@@ -81,10 +81,19 @@ test.describe('カテゴリアイコン選択・編集 (Issue #7)', () => {
     await expect(toothbrushOption).toBeVisible()
     await toothbrushOption.click()
 
-    // Picker auto-collapses and shows selected label
+    // Picker auto-collapses, restores focus to trigger, and shows selected label
     await expect(addIconTrigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(addIconTrigger).toBeFocused()
     await expect(addIconTrigger).toContainText('歯ブラシ')
     await expect(addIconTrigger.locator('svg.lucide-toothbrush')).toBeVisible()
+
+    // Reopening the picker without submitting starts with a cleared search input
+    await addIconTrigger.click()
+    await expect(addIconTrigger).toHaveAttribute('aria-expanded', 'true')
+    await expect(searchInput).toHaveValue('')
+    await expect(page.getByRole('group', { name: 'キッチン' })).toBeVisible()
+    await addIconTrigger.click()
+    await expect(addIconTrigger).toHaveAttribute('aria-expanded', 'false')
 
     // Add category with selected icon
     await page.getByPlaceholder('カテゴリ名').fill('デンタルケア')
@@ -179,8 +188,20 @@ test.describe('カテゴリアイコン選択・編集 (Issue #7)', () => {
     await dialog.getByRole('button', { name: '食器洗剤', exact: true }).click()
 
     await expect(editIconTrigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(editIconTrigger).toBeFocused()
     await expect(editIconTrigger).toContainText('食器洗剤')
     await expect(editIconTrigger.locator('svg.lucide-droplet')).toBeVisible()
+
+    // Reopening the picker without saving shows an empty search input, and Escape closes ONLY the picker
+    await editIconTrigger.click()
+    await expect(editIconTrigger).toHaveAttribute('aria-expanded', 'true')
+    await dialogSearch.scrollIntoViewIfNeeded()
+    await expect(dialogSearch).toHaveValue('')
+    await dialogSearch.fill('シャンプー')
+    await page.keyboard.press('Escape')
+    await expect(editIconTrigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(editIconTrigger).toBeFocused()
+    await expect(dialog).toBeVisible()
 
     await saveButton.click()
     await expect(dialog).toBeHidden()
@@ -207,10 +228,24 @@ test.describe('カテゴリアイコン選択・編集 (Issue #7)', () => {
       'aria-pressed',
       'true'
     )
+    await dialogSearch.scrollIntoViewIfNeeded()
+    await dialogSearch.fill('洗剤')
     await dialog.getByRole('button', { name: 'デフォルトに戻す' }).click()
 
     await expect(editIconTrigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(editIconTrigger).toBeFocused()
     await expect(editIconTrigger).toContainText('デフォルト（箱）')
+
+    // Reopening after reset also starts with an empty search input; Escape closes only the picker
+    await editIconTrigger.click()
+    await dialogSearch.scrollIntoViewIfNeeded()
+    await expect(dialogSearch).toHaveValue('')
+    await dialogSearch.focus()
+    await page.keyboard.press('Escape')
+    await expect(editIconTrigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(editIconTrigger).toBeFocused()
+    await expect(dialog).toBeVisible()
+
     await dialog.getByRole('button', { name: '保存する' }).click()
     await expect(dialog).toBeHidden()
 

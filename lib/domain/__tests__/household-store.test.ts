@@ -2,9 +2,12 @@ import { describe, expect, it } from 'bun:test'
 import {
   createHouseholdStore,
   createInMemoryHouseholdRepository,
+  normalizeItemSettingsPatch,
+  normalizeNewItemPayload,
   PurchaseRecordNotFoundError,
   type HouseholdRepository,
   type HouseholdSnapshot,
+  type ItemSettingsPatch,
 } from '../index'
 
 function createDeferred<T>() {
@@ -1111,5 +1114,53 @@ describe('HouseholdStore category icon support', () => {
     expect(aliasUpdateRes.ok).toBe(true)
     if (!aliasUpdateRes.ok) return
     expect(aliasUpdateRes.data.icon_name).toBe('WandSparkles')
+  })
+
+  it('normalizes new item payloads and item settings patches consistently across repositories', () => {
+    expect(
+      normalizeNewItemPayload({
+        name: '  食器洗剤  ',
+        icon_name: '  Wand2 ',
+        location: '   ',
+        base_unit_label: ' 100ml ',
+        base_unit_value: 100,
+        pack_input_enabled: true,
+        pack_unit_label: '  本  ',
+      })
+    ).toEqual({
+      name: '食器洗剤',
+      icon_name: 'WandSparkles',
+      location: null,
+      base_unit_label: '100ml',
+      base_unit_value: 100,
+      pack_input_enabled: true,
+      pack_unit_label: '本',
+    })
+
+    const omitOptionalPatch: ItemSettingsPatch = {
+      pack_input_enabled: false,
+      pack_unit_label: '   ',
+    }
+    const normalizedOmit = normalizeItemSettingsPatch(omitOptionalPatch)
+    expect(normalizedOmit).toEqual({
+      pack_input_enabled: false,
+      pack_unit_label: null,
+    })
+    expect('icon_name' in normalizedOmit).toBe(false)
+    expect('location' in normalizedOmit).toBe(false)
+
+    expect(
+      normalizeItemSettingsPatch({
+        icon_name: '  Droplet ',
+        location: '  キッチン ',
+        pack_input_enabled: true,
+        pack_unit_label: ' ロール ',
+      })
+    ).toEqual({
+      icon_name: 'Droplet',
+      location: 'キッチン',
+      pack_input_enabled: true,
+      pack_unit_label: 'ロール',
+    })
   })
 })

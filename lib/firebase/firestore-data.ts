@@ -19,7 +19,8 @@ import {
 import { getFirebaseErrorCode, translateFirestoreError } from '@/lib/firebase/firebase-errors'
 import {
   isPackageTypeValue,
-  normalizeCategoryIconName,
+  normalizeItemSettingsPatch,
+  normalizeNewItemPayload,
   normalizePurchaseRecordPayload,
   PACKAGE_TYPES,
   PurchaseRecordNotFoundError,
@@ -27,7 +28,7 @@ import {
   type HouseholdRepository,
   type HouseholdSnapshot,
   type Item,
-  type ItemPackSettingsPatch,
+  type ItemSettingsPatch,
   type NewBrandInput,
   type NewItemInput,
   type NewPurchaseRecordInput,
@@ -44,7 +45,7 @@ export {
   PACKAGE_TYPES,
   type Brand,
   type Item,
-  type ItemPackSettingsPatch,
+  type ItemSettingsPatch,
   type NewBrandInput,
   type NewItemInput,
   type NewPurchaseRecordInput,
@@ -173,39 +174,17 @@ export function createFirestoreHouseholdRepository(
     createItem(householdId: string, input: NewItemInput): Promise<Item> {
       return withFirestoreError('カテゴリの追加', async () => {
         const db = resolveDb()
-        const payload = {
-          name: input.name.trim(),
-          icon_name: normalizeCategoryIconName(input.icon_name),
-          location: normalizePackUnitLabel(input.location),
-          base_unit_label: input.base_unit_label.trim(),
-          base_unit_value: Number(input.base_unit_value),
-          pack_input_enabled: Boolean(input.pack_input_enabled),
-          pack_unit_label: normalizePackUnitLabel(input.pack_unit_label),
-        }
+        const payload = normalizeNewItemPayload(input)
         const ref = await addDoc(collection(db, 'households', householdId, 'items'), payload)
         return { id: ref.id, ...payload }
       })
     },
 
-    updateItem(householdId: string, itemId: string, patch: ItemPackSettingsPatch): Promise<Item> {
+    updateItem(householdId: string, itemId: string, patch: ItemSettingsPatch): Promise<Item> {
       return withFirestoreError('カテゴリの更新', async () => {
         const db = resolveDb()
         const ref = doc(db, 'households', householdId, 'items', itemId)
-        const payload: {
-          icon_name?: string | null
-          location?: string | null
-          pack_input_enabled: boolean
-          pack_unit_label: string | null
-        } = {
-          ...(patch.icon_name !== undefined
-            ? { icon_name: normalizeCategoryIconName(patch.icon_name) }
-            : {}),
-          ...(patch.location !== undefined
-            ? { location: normalizePackUnitLabel(patch.location) }
-            : {}),
-          pack_input_enabled: Boolean(patch.pack_input_enabled),
-          pack_unit_label: normalizePackUnitLabel(patch.pack_unit_label),
-        }
+        const payload = normalizeItemSettingsPatch(patch)
         await updateDoc(ref, payload)
         const snap = await getDoc(ref)
         if (!snap.exists()) {

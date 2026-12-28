@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, RotateCcw, Search } from 'lucide-react'
 import { cn } from 'cn'
 import {
@@ -31,6 +31,8 @@ export function CategoryIconPicker({
   const [isOpen, setIsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const panelId = useId()
+  const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
   const resolved = useMemo(() => resolveCategoryIconMeta(value), [value])
   const filteredGroups = useMemo(
@@ -42,27 +44,50 @@ export function CategoryIconPicker({
     ? DEFAULT_CATEGORY_ICON_LABEL
     : resolved.preset.label
 
+  const expanded = isOpen && !disabled
+
+  const closePanelAndRestoreFocus = useCallback(() => {
+    setSearchQuery('')
+    setIsOpen(false)
+    triggerRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!expanded) return
+    const container = containerRef.current
+    if (!container) return
+
+    const handleNativeKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      closePanelAndRestoreFocus()
+    }
+
+    container.addEventListener('keydown', handleNativeKeyDown)
+    return () => {
+      container.removeEventListener('keydown', handleNativeKeyDown)
+    }
+  }, [expanded, closePanelAndRestoreFocus])
+
   const handleToggle = () => {
     if (disabled) return
-    setIsOpen((prev) => {
-      if (prev) {
-        setSearchQuery('')
-      }
-      return !prev
-    })
+    const nextOpen = !isOpen
+    setIsOpen(nextOpen)
+    if (!nextOpen) {
+      setSearchQuery('')
+    }
   }
 
   const handleSelect = (name: CategoryIconName | null) => {
     onChange(name)
-    setSearchQuery('')
-    setIsOpen(false)
+    closePanelAndRestoreFocus()
   }
 
-  const expanded = isOpen && !disabled
-
   return (
-    <div className={cn('space-y-2', className)}>
+    <div ref={containerRef} className={cn('space-y-2', className)}>
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         disabled={disabled}
@@ -94,6 +119,14 @@ export function CategoryIconPicker({
       {expanded && (
         <div
           id={panelId}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            event.stopPropagation()
+            event.nativeEvent.stopPropagation()
+            event.nativeEvent.stopImmediatePropagation()
+            closePanelAndRestoreFocus()
+          }}
           className="rounded-xl border border-input bg-card p-3 shadow-xs space-y-3"
         >
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -108,7 +141,7 @@ export function CategoryIconPicker({
                 placeholder="キーワードで検索（例: 洗剤、シャンプー）"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                className="pl-8 text-sm"
+                className="pl-8"
               />
             </div>
             <Button
@@ -132,42 +165,53 @@ export function CategoryIconPicker({
                 「{searchQuery.trim()}」に一致するアイコンが見つかりません。
               </p>
             ) : (
-              filteredGroups.map((group) => (
-                <div key={group.id} className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-muted-foreground px-1">
-                    {group.label}
+              filteredGroups.map((group) => {
+                const groupHeadingId = `${panelId}-group-${group.id}`
+                return (
+                  <div
+                    key={group.id}
+                    role="group"
+                    aria-labelledby={groupHeadingId}
+                    className="space-y-1.5"
+                  >
+                    <div
+                      id={groupHeadingId}
+                      className="text-[11px] font-semibold text-muted-foreground px-1"
+                    >
+                      {group.label}
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                      {group.icons.map((preset) => {
+                        const isSelected =
+                          !resolved.isFallback && resolved.canonicalName === preset.name
+                        return (
+                          <button
+                            key={preset.name}
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => handleSelect(preset.name)}
+                            className={cn(
+                              'flex flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50',
+                              isSelected
+                                ? 'border-primary bg-primary/10 text-primary ring-1 ring-primary'
+                                : 'border-transparent bg-muted/40 text-foreground hover:bg-muted'
+                            )}
+                          >
+                            <DynamicIcon
+                              name={preset.name}
+                              className="size-5 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="text-[11px] leading-tight line-clamp-2">
+                              {preset.label}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-                    {group.icons.map((preset) => {
-                      const isSelected =
-                        !resolved.isFallback && resolved.canonicalName === preset.name
-                      return (
-                        <button
-                          key={preset.name}
-                          type="button"
-                          aria-pressed={isSelected}
-                          onClick={() => handleSelect(preset.name)}
-                          className={cn(
-                            'flex flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50',
-                            isSelected
-                              ? 'border-primary bg-primary/10 text-primary ring-1 ring-primary'
-                              : 'border-transparent bg-muted/40 text-foreground hover:bg-muted'
-                          )}
-                        >
-                          <DynamicIcon
-                            name={preset.name}
-                            className="size-5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span className="text-[11px] leading-tight line-clamp-2">
-                            {preset.label}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </div>

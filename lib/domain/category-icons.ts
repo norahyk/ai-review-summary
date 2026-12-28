@@ -1,79 +1,22 @@
-export const CATEGORY_ICON_NAMES = [
-  // キッチン (7)
-  'Droplet',
-  'Droplets',
-  'Scroll',
-  'CookingPot',
-  'Utensils',
-  'FlaskConical',
-  'Trash',
-  // 洗面・お風呂 (7)
-  'ShowerHead',
-  'Bath',
-  'SoapDispenserDroplet',
-  'Hand',
-  'Bubbles',
-  'Toothbrush',
-  'WandSparkles',
-  // ランドリー (4)
-  'WashingMachine',
-  'Shirt',
-  'Spool',
-  'Wind',
-  // トイレ・掃除 (5)
-  'Toilet',
-  'SprayCan',
-  'Sparkles',
-  'BrushCleaning',
-  'Broom',
-  // 食品・飲料 (6)
-  'Coffee',
-  'Milk',
-  'GlassWater',
-  'CupSoda',
-  'Apple',
-  'Cookie',
-  // 電池・家電・消耗品 (5)
-  'BatteryFull',
-  'BatteryMedium',
-  'Lightbulb',
-  'Plug',
-  'Flame',
-  // ヘルス・ベビー・ペット・その他 (7)
-  'Pill',
-  'Bandage',
-  'Baby',
-  'PawPrint',
-  'PlantPot',
-  'ShoppingBag',
-  'Box',
-] as const
-
-export type CategoryIconName = (typeof CATEGORY_ICON_NAMES)[number]
-
-export const DEFAULT_CATEGORY_ICON_NAME: CategoryIconName = 'Box'
-
-export const DEFAULT_CATEGORY_ICON_LABEL = 'デフォルト（箱）'
-
-export type CategoryIconPreset = {
-  readonly name: CategoryIconName
+type CategoryIconPresetDef = {
+  readonly name: string
   readonly label: string
   readonly keywords: readonly string[]
 }
 
-export type CategoryIconGroup = {
+type CategoryIconGroupDef = {
   readonly id: string
   readonly label: string
-  readonly icons: readonly CategoryIconPreset[]
+  readonly icons: readonly CategoryIconPresetDef[]
 }
 
-export type ResolvedCategoryIconMeta = {
-  readonly canonicalName: CategoryIconName
-  readonly preset: CategoryIconPreset
-  readonly isFallback: boolean
-}
+const BOX_ICON_PRESET = {
+  name: 'Box',
+  label: '箱・粉末',
+  keywords: ['箱', '粉末', 'ティッシュ', 'ボックス', '粉洗剤', 'デフォルト', 'その他'],
+} as const satisfies CategoryIconPresetDef
 
-export const CATEGORY_ICON_GROUPS: readonly CategoryIconGroup[] = [
+export const CATEGORY_ICON_GROUPS = [
   {
     id: 'kitchen',
     label: 'キッチン',
@@ -314,34 +257,58 @@ export const CATEGORY_ICON_GROUPS: readonly CategoryIconGroup[] = [
         label: '日用品',
         keywords: ['日用品', '買い物', 'レジ袋', 'エコバッグ', '雑貨', 'その他'],
       },
-      {
-        name: 'Box',
-        label: '箱・粉末',
-        keywords: ['箱', '粉末', 'ティッシュ', 'ボックス', '粉洗剤', 'デフォルト', 'その他'],
-      },
+      BOX_ICON_PRESET,
     ],
   },
-]
+] as const satisfies readonly CategoryIconGroupDef[]
+
+export type CategoryIconName = (typeof CATEGORY_ICON_GROUPS)[number]['icons'][number]['name']
+
+export const DEFAULT_CATEGORY_ICON_NAME: CategoryIconName = BOX_ICON_PRESET.name
+
+export const DEFAULT_CATEGORY_ICON_LABEL = 'デフォルト（箱）'
+
+export type CategoryIconPreset = {
+  readonly name: CategoryIconName
+  readonly label: string
+  readonly keywords: readonly string[]
+}
+
+export type CategoryIconGroup = {
+  readonly id: string
+  readonly label: string
+  readonly icons: readonly CategoryIconPreset[]
+}
+
+export type ResolvedCategoryIconMeta = {
+  readonly canonicalName: CategoryIconName
+  readonly preset: CategoryIconPreset
+  readonly isFallback: boolean
+}
 
 export const CATEGORY_ICON_PRESETS: readonly CategoryIconPreset[] = CATEGORY_ICON_GROUPS.flatMap(
-  (group) => group.icons
+  (group): readonly CategoryIconPreset[] => group.icons
 )
 
-export const CATEGORY_ICON_ALIASES: Readonly<Record<string, CategoryIconName>> = {
-  Wand2: 'WandSparkles',
-}
+export const CATEGORY_ICON_NAMES: readonly CategoryIconName[] = CATEGORY_ICON_PRESETS.map(
+  (preset) => preset.name
+)
+
+export const CATEGORY_ICON_ALIASES: ReadonlyMap<string, CategoryIconName> = new Map([
+  ['Wand2', 'WandSparkles'],
+])
 
 const PRESET_BY_NAME: ReadonlyMap<string, CategoryIconPreset> = new Map(
   CATEGORY_ICON_PRESETS.map((preset) => [preset.name, preset])
 )
 
-const DEFAULT_PRESET: CategoryIconPreset = PRESET_BY_NAME.get(DEFAULT_CATEGORY_ICON_NAME)!
+const DEFAULT_PRESET: CategoryIconPreset = BOX_ICON_PRESET
 
 export function normalizeCategoryIconName(name: string | null | undefined): string | null {
   if (typeof name !== 'string') return null
   const trimmed = name.trim()
   if (!trimmed) return null
-  return CATEGORY_ICON_ALIASES[trimmed] ?? trimmed
+  return CATEGORY_ICON_ALIASES.get(trimmed) ?? trimmed
 }
 
 export function resolveCategoryIconMeta(

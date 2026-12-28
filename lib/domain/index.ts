@@ -11,7 +11,7 @@ export {
   type HouseholdSnapshot,
   type Item,
   type ItemLocation,
-  type ItemPackSettingsPatch,
+  type ItemSettingsPatch,
   type NewBrandInput,
   type NewItemInput,
   type NewPurchaseRecordInput,
@@ -26,6 +26,8 @@ export {
 export {
   createHouseholdStore,
   createInMemoryHouseholdRepository,
+  normalizeItemSettingsPatch,
+  normalizeNewItemPayload,
   normalizePurchaseRecordPayload,
   PURCHASE_RECORD_NOT_FOUND_MESSAGE,
   PurchaseRecordNotFoundError,
@@ -37,6 +39,8 @@ export {
   type HouseholdStoreOptions,
   type HouseholdStoreState,
   type InMemoryHouseholdRepository,
+  type NormalizedItemSettingsPatch,
+  type NormalizedNewItemPayload,
   type NormalizedPurchaseRecordPayload,
 } from './household-store'
 

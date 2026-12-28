@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import {
   CATEGORY_ICON_GROUPS,
+  CATEGORY_ICON_NAMES,
   CATEGORY_ICON_PRESETS,
   DEFAULT_CATEGORY_ICON_NAME,
   filterCategoryIconGroups,
@@ -92,6 +93,7 @@ describe('category icon static registry metadata', () => {
     ])
     expect(CATEGORY_ICON_GROUPS.map((g) => g.icons.length)).toEqual([7, 7, 4, 5, 6, 5, 7])
     expect(CATEGORY_ICON_PRESETS).toHaveLength(41)
+    expect(CATEGORY_ICON_NAMES).toEqual([...EXPECTED_CANONICAL_ICONS])
     expect(CATEGORY_ICON_PRESETS.map((p) => p.name)).toEqual([...EXPECTED_CANONICAL_ICONS])
 
     const uniqueNames = new Set(CATEGORY_ICON_PRESETS.map((p) => p.name))
@@ -141,6 +143,19 @@ describe('category icon static registry metadata', () => {
     expect(normalizeCategoryIconName('Wand2')).toBe('WandSparkles')
     expect(normalizeCategoryIconName('  Wand2 ')).toBe('WandSparkles')
     expect(normalizeCategoryIconName('CustomLegacyIcon')).toBe('CustomLegacyIcon')
+  })
+
+  it('handles Object.prototype keys safely without returning functions or throwing', () => {
+    for (const protoKey of ['toString', 'constructor', 'valueOf', '__proto__', 'hasOwnProperty']) {
+      const normalized = normalizeCategoryIconName(protoKey)
+      expect(typeof normalized).toBe('string')
+      expect(normalized).toBe(protoKey)
+
+      const resolved = resolveCategoryIconMeta(protoKey)
+      expect(resolved.canonicalName).toBe('Box')
+      expect(resolved.preset.name).toBe('Box')
+      expect(resolved.isFallback).toBe(true)
+    }
   })
 
   it('filters grouped icon presets by Japanese label and keywords while preserving group order', () => {

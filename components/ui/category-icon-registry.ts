@@ -45,7 +45,7 @@ import {
 import {
   resolveCategoryIconMeta,
   type CategoryIconName,
-  type CategoryIconPreset,
+  type ResolvedCategoryIconMeta,
 } from '@/lib/domain'
 
 export const CATEGORY_ICON_COMPONENTS: Readonly<Record<CategoryIconName, LucideIcon>> = {
@@ -99,11 +99,8 @@ export const CATEGORY_ICON_COMPONENTS: Readonly<Record<CategoryIconName, LucideI
   Box,
 }
 
-export type ResolvedCategoryIcon = {
-  readonly canonicalName: CategoryIconName
-  readonly preset: CategoryIconPreset
+export type ResolvedCategoryIcon = ResolvedCategoryIconMeta & {
   readonly component: LucideIcon
-  readonly isFallback: boolean
 }
 
 export function resolveCategoryIcon(name: string | null | undefined): ResolvedCategoryIcon {
