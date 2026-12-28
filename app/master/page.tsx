@@ -272,12 +272,14 @@ function MasterDataContent() {
                   <div className="flex gap-2">
                     <Input
                       placeholder="カテゴリ名"
+                      aria-label="カテゴリ名"
                       value={newItemName}
                       onChange={(e) => setNewItemName(e.target.value)}
                       className="flex-1"
                     />
                     <Input
-                      placeholder="単位"
+                      placeholder="基準単位"
+                      aria-label="基準単位"
                       value={newItemBaseUnitLabel}
                       onChange={(e) => setNewItemBaseUnitLabel(e.target.value)}
                       className="w-24 tabular-nums"
@@ -285,6 +287,7 @@ function MasterDataContent() {
                     <Input
                       type="number"
                       placeholder="基準値"
+                      aria-label="基準単位の数値"
                       value={newItemBaseUnitValue}
                       onChange={(e) => setNewItemBaseUnitValue(e.target.value)}
                       className="w-20 tabular-nums"

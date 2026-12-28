@@ -5,7 +5,7 @@ import { Pencil, ReceiptText } from 'lucide-react'
 import { useHouseholdData } from '@/app/providers/household-data-provider'
 import { EditPurchaseRecordDialog } from '@/components/history/edit-purchase-record-dialog'
 import { Card } from '@/components/ui/card'
-import { formatYen, groupPurchaseHistoryByMonth } from '@/lib/domain'
+import { formatUnitPrice, formatYen, groupPurchaseHistoryByMonth } from '@/lib/domain'
 
 export default function HistoryPage() {
   const { priceBook } = useHouseholdData()
@@ -31,7 +31,7 @@ export default function HistoryPage() {
               まだ購入記録がありません
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              カテゴリから買い時判定や購入記録を登録すると、月ごとの履歴がここに表示されます。
+              カテゴリから買い時判定や購入記録を登録すると、月ごとの購入履歴がここに表示されます。
             </p>
           </div>
         </Card>
@@ -80,7 +80,7 @@ export default function HistoryPage() {
                               {formatYen(entry.priceWithoutTax)}
                             </span>
                             <span className="block text-xs text-muted-foreground mt-0.5">
-                              単価 {entry.unitPrice}円
+                              単価 {formatUnitPrice(entry.unitPrice)}円
                             </span>
                           </span>
                           <Pencil

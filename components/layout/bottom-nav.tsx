@@ -5,27 +5,32 @@ import { usePathname } from 'next/navigation'
 import { History, ScanLine, Settings } from 'lucide-react'
 import { cn } from 'cn'
 
+function isNavItemActive(pathname: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((prefix) =>
+    prefix === '/'
+      ? pathname === '/'
+      : pathname === prefix || pathname.startsWith(`${prefix}/`)
+  )
+}
+
 const NAV_ITEMS = [
   {
     href: '/',
     label: '判定・記録',
     icon: ScanLine,
-    isActive: (pathname: string) =>
-      pathname === '/' || pathname.startsWith('/items/'),
+    activePrefixes: ['/', '/items'],
   },
   {
     href: '/history',
     label: '履歴',
     icon: History,
-    isActive: (pathname: string) =>
-      pathname === '/history' || pathname.startsWith('/history/'),
+    activePrefixes: ['/history'],
   },
   {
     href: '/settings',
     label: '設定',
     icon: Settings,
-    isActive: (pathname: string) =>
-      pathname === '/settings' || pathname.startsWith('/settings/'),
+    activePrefixes: ['/settings'],
   },
 ] as const
 
@@ -38,8 +43,8 @@ export function BottomNav() {
       className="fixed inset-x-0 bottom-0 z-40 border-t border-border/80 bg-card/92 backdrop-blur-xl pb-safe"
     >
       <div className="mx-auto flex max-w-md items-center justify-around px-3 pt-2 pb-1">
-        {NAV_ITEMS.map(({ href, label, icon: Icon, isActive }) => {
-          const active = isActive(pathname)
+        {NAV_ITEMS.map(({ href, label, icon: Icon, activePrefixes }) => {
+          const active = isNavItemActive(pathname, activePrefixes)
           return (
             <Link
               key={href}

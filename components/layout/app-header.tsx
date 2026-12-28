@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Badge } from '@/components/ui/badge'
 import { useHouseholdData } from '@/app/providers/household-data-provider'
+import { formatUnitPrice } from '@/lib/domain'
 
 export function AppHeader() {
   const [isSearchOpen, setIsSearchOpen] = useState(false)
@@ -98,7 +99,7 @@ export function AppHeader() {
                                 {res.latestUnitPrice !== null ? (
                                   <>
                                     <p className="text-base font-semibold text-primary tabular-nums">
-                                      {res.latestUnitPrice.toLocaleString('ja-JP')}円
+                                      {formatUnitPrice(res.latestUnitPrice)}円
                                       <span className="ml-0.5 text-xs font-normal text-muted-foreground">
                                         /{res.baseUnitLabel || '基準単位'}
                                       </span>

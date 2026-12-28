@@ -19,6 +19,7 @@ import { useAuth } from '@/app/providers/auth-provider'
 import {
   DEFAULT_COMPARISON_METRIC,
   formatQuantityDisplay,
+  formatUnitPrice,
   formatYen,
   MAX_PACK_COUNT,
   type PackageTypeValue,
@@ -481,7 +482,7 @@ function ItemCompareContent() {
                         {formatYen(latestRecord.priceWithoutTax)} / {latestRecord.formattedQuantity}
                       </p>
                       <p className="text-xs font-medium text-muted-foreground tabular-nums">
-                        単価: {latestRecord.unitPrice.toFixed(1)}円
+                        単価: {formatUnitPrice(latestRecord.unitPrice, 1)}円
                       </p>
                       <p className="text-xs text-muted-foreground flex items-center gap-1 min-w-0">
                         <Store className="size-3.5 shrink-0" aria-hidden="true" />
@@ -518,7 +519,7 @@ function ItemCompareContent() {
                         {formatYen(lowestRecord.priceWithoutTax)} / {lowestRecord.formattedQuantity}
                       </p>
                       <p className="text-xs font-semibold text-positive-foreground tabular-nums">
-                        単価: {lowestRecord.unitPrice.toFixed(1)}円
+                        単価: {formatUnitPrice(lowestRecord.unitPrice, 1)}円
                       </p>
                       <p className="text-xs text-positive-foreground/80 flex items-center gap-1 min-w-0">
                         <Store className="size-3.5 shrink-0" aria-hidden="true" />
@@ -548,7 +549,9 @@ function ItemCompareContent() {
       {/* 3. Input Card */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base font-semibold">価格・内容量を入力</CardTitle>
+          <CardTitle className="text-base font-semibold">
+            {isPackMode ? '価格・1単位内容量と入数を入力' : '価格・総内容量を入力'}
+          </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-1.5">
@@ -752,7 +755,7 @@ function ItemCompareContent() {
                     今回の単価 ({verdict.baseUnitLabel}あたり)
                   </p>
                   <p className="text-2xl font-bold text-foreground tabular-nums">
-                    {verdict.currentUnitPrice.toFixed(1)}
+                    {formatUnitPrice(verdict.currentUnitPrice, 1)}
                     <span className="ml-0.5 text-sm font-medium text-muted-foreground">円</span>
                   </p>
                 </div>
@@ -830,7 +833,7 @@ function ItemCompareContent() {
                         <div>
                           <p className="text-xs text-muted-foreground mb-1">今回の単価</p>
                           <p className="text-lg font-bold text-foreground tabular-nums">
-                            {verdict.currentUnitPrice.toFixed(1)}
+                            {formatUnitPrice(verdict.currentUnitPrice, 1)}
                             <span className="ml-0.5 text-xs font-medium text-muted-foreground">
                               円
                             </span>
@@ -838,7 +841,7 @@ function ItemCompareContent() {
                           {Math.abs(verdict.unitDiff) >= 0.05 && (
                             <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
                               ({verdict.baseUnitLabel}あたり{' '}
-                              {Math.abs(verdict.unitDiff).toFixed(1)}円{' '}
+                              {formatUnitPrice(Math.abs(verdict.unitDiff), 1)}円{' '}
                               {verdict.unitDiff > 0 ? '安い' : '高い'})
                             </p>
                           )}
@@ -848,7 +851,7 @@ function ItemCompareContent() {
                             {labels.referencePriceLabel}
                           </p>
                           <p className="text-lg font-bold text-foreground tabular-nums">
-                            {verdict.referenceUnitPrice.toFixed(1)}
+                            {formatUnitPrice(verdict.referenceUnitPrice, 1)}
                             <span className="ml-0.5 text-xs font-medium text-muted-foreground">
                               円
                             </span>
@@ -858,12 +861,14 @@ function ItemCompareContent() {
 
                       <div className="pt-3 border-t border-border/70 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
                         {verdict.subMetrics.latest && (
-                          <span>直近: {verdict.subMetrics.latest.unitPrice.toFixed(1)}円</span>
+                          <span>
+                            直近: {formatUnitPrice(verdict.subMetrics.latest.unitPrice, 1)}円
+                          </span>
                         )}
                         {verdict.subMetrics.avg3 && (
                           <span>
                             直近{verdict.subMetrics.avg3.sampleCount}件平均:{' '}
-                            {verdict.subMetrics.avg3.unitPrice.toFixed(1)}円
+                            {formatUnitPrice(verdict.subMetrics.avg3.unitPrice, 1)}円
                           </span>
                         )}
                         {verdict.subMetrics.min1y && (
@@ -871,7 +876,7 @@ function ItemCompareContent() {
                             {verdict.subMetrics.min1y.usedAllTimeFallback
                               ? '全期間最安'
                               : '過去1年最安'}
-                            : {verdict.subMetrics.min1y.unitPrice.toFixed(1)}円
+                            : {formatUnitPrice(verdict.subMetrics.min1y.unitPrice, 1)}円
                           </span>
                         )}
                       </div>
