@@ -1,12 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import { AlertCircle, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { AuthGuard } from '@/components/auth/auth-guard'
 import { useHouseholdData } from '@/app/providers/household-data-provider'
 import { HouseholdDataGate } from '@/components/layout/household-data-gate'
+import { SubpageHeader } from '@/components/layout/subpage-header'
 import { ITEM_LOCATIONS, type Item } from '@/lib/domain'
-import { AlertCircle, Loader2, Plus, ArrowLeft, Trash2, Pencil } from 'lucide-react'
-import Link from 'next/link'
+import { cn } from 'cn'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,9 +19,29 @@ import { DynamicIcon } from '@/components/ui/dynamic-icon'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
+const BASE_UNIT_PRESETS = [
+  { label: '100ml', value: '100' },
+  { label: '100g', value: '100' },
+  { label: '1個', value: '1' },
+  { label: '10m', value: '10' },
+  { label: '100m', value: '100' },
+  { label: '100カット', value: '100' },
+] as const
+
 function MasterDataContent() {
-  const { items, brands, stores, loading, addItem, updateItem, deleteItem, addStore, deleteStore, addBrand, deleteBrand } =
-    useHouseholdData()
+  const {
+    items,
+    brands,
+    stores,
+    loading,
+    addItem,
+    updateItem,
+    deleteItem,
+    addStore,
+    deleteStore,
+    addBrand,
+    deleteBrand,
+  } = useHouseholdData()
 
   const [activeTab, setActiveTab] = useState('item')
   const [actionError, setActionError] = useState<string | null>(null)
@@ -46,7 +67,12 @@ function MasterDataContent() {
 
   const handleAddItem = async () => {
     const parsedValue = parseFloat(newItemBaseUnitValue)
-    if (!newItemName.trim() || !newItemBaseUnitLabel.trim() || !Number.isFinite(parsedValue) || parsedValue <= 0) {
+    if (
+      !newItemName.trim() ||
+      !newItemBaseUnitLabel.trim() ||
+      !Number.isFinite(parsedValue) ||
+      parsedValue <= 0
+    ) {
       return
     }
     const trimmedPackLabel = newItemPackUnitLabel.trim()
@@ -148,7 +174,10 @@ function MasterDataContent() {
   const handleAddBrand = async () => {
     if (!newBrandName.trim() || !selectedItemIdForBrand) return
     setActionError(null)
-    const result = await addBrand({ name: newBrandName.trim(), item_id: selectedItemIdForBrand })
+    const result = await addBrand({
+      name: newBrandName.trim(),
+      item_id: selectedItemIdForBrand,
+    })
     if (!result.ok) {
       setActionError(result.error)
       return
@@ -167,63 +196,118 @@ function MasterDataContent() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex min-h-screen items-center justify-center bg-background"
+      >
+        <Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" />
+        <span className="sr-only">読み込み中</span>
       </div>
     )
   }
 
   return (
     <div className="min-h-screen bg-background pb-20">
-      <header className="bg-background/95 backdrop-blur-md sticky top-0 z-30 border-b shadow-sm">
-        <div className="px-5 py-4 flex items-center gap-3">
-          <Link href="/" className="p-2 -ml-2 rounded-full hover:bg-muted">
-            <ArrowLeft className="w-5 h-5 text-muted-foreground" />
-          </Link>
-          <h1 className="text-xl font-bold">マスタデータ管理</h1>
-        </div>
-      </header>
+      <SubpageHeader title="マスタデータ管理" backHref="/" />
 
-      <main className="p-5 max-w-lg mx-auto w-full space-y-6">
+      <main className="mx-auto w-full max-w-lg space-y-5 px-4 py-5">
         <HouseholdDataGate>
           {actionError && (
-            <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-negative-border bg-negative-soft px-4 py-3 text-sm text-negative-foreground"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-negative" aria-hidden="true" />
               <span>{actionError}</span>
             </div>
           )}
 
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="grid w-full grid-cols-3">
+            <TabsList className="grid h-10 w-full grid-cols-3">
               <TabsTrigger value="item">カテゴリ</TabsTrigger>
               <TabsTrigger value="brand">ブランド</TabsTrigger>
               <TabsTrigger value="store">店舗</TabsTrigger>
             </TabsList>
 
             {/* ======================= Item Tab ======================= */}
-            <TabsContent value="item" className="space-y-4 pt-4">
+            <TabsContent value="item" className="space-y-4 pt-3">
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">カテゴリ追加</CardTitle>
+                <CardHeader className="pb-1">
+                  <CardTitle className="text-sm font-semibold text-foreground">
+                    カテゴリ追加
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100ml'); setNewItemBaseUnitValue('100') }}>100ml</Button>
-                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100g'); setNewItemBaseUnitValue('100') }}>100g</Button>
-                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('1個'); setNewItemBaseUnitValue('1') }}>1個</Button>
-                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('10m'); setNewItemBaseUnitValue('10') }}>10m</Button>
-                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100m'); setNewItemBaseUnitValue('100') }}>100m</Button>
-                    <Button variant="outline" size="sm" onClick={() => { setNewItemBaseUnitLabel('100カット'); setNewItemBaseUnitValue('100') }}>100カット</Button>
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">基準単位プリセット</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {BASE_UNIT_PRESETS.map((preset) => {
+                        const isPresetActive =
+                          newItemBaseUnitLabel === preset.label &&
+                          newItemBaseUnitValue === preset.value
+                        return (
+                          <Button
+                            key={preset.label}
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setNewItemBaseUnitLabel(preset.label)
+                              setNewItemBaseUnitValue(preset.value)
+                            }}
+                            className={cn(
+                              'tabular-nums',
+                              isPresetActive &&
+                                'border-primary/40 bg-accent text-accent-foreground hover:bg-accent'
+                            )}
+                          >
+                            {preset.label}
+                          </Button>
+                        )
+                      })}
+                    </div>
                   </div>
+
                   <div className="flex gap-2">
-                    <Input placeholder="カテゴリ名" value={newItemName} onChange={(e) => setNewItemName(e.target.value)} className="flex-1" />
-                    <Input placeholder="単位" value={newItemBaseUnitLabel} onChange={(e) => setNewItemBaseUnitLabel(e.target.value)} className="w-24" />
-                    <Input type="number" placeholder="基準値" value={newItemBaseUnitValue} onChange={(e) => setNewItemBaseUnitValue(e.target.value)} className="w-20" />
-                    <Button type="button" aria-label="カテゴリを追加" onClick={handleAddItem}><Plus className="w-4 h-4" /></Button>
+                    <Input
+                      placeholder="カテゴリ名"
+                      aria-label="カテゴリ名"
+                      value={newItemName}
+                      onChange={(e) => setNewItemName(e.target.value)}
+                      className="flex-1"
+                    />
+                    <Input
+                      placeholder="基準単位"
+                      aria-label="基準単位"
+                      value={newItemBaseUnitLabel}
+                      onChange={(e) => setNewItemBaseUnitLabel(e.target.value)}
+                      className="w-24 tabular-nums"
+                    />
+                    <Input
+                      type="number"
+                      placeholder="基準値"
+                      aria-label="基準単位の数値"
+                      value={newItemBaseUnitValue}
+                      onChange={(e) => setNewItemBaseUnitValue(e.target.value)}
+                      className="w-20 tabular-nums"
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      aria-label="カテゴリを追加"
+                      onClick={handleAddItem}
+                    >
+                      <Plus className="size-4" aria-hidden="true" />
+                    </Button>
                   </div>
-                  <div className="space-y-3 pt-1 border-t">
-                    <div className="space-y-1">
-                      <label htmlFor="new-item-icon" className="text-xs text-muted-foreground">
+
+                  <div className="space-y-3 border-t border-border/70 pt-3.5">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="new-item-icon"
+                        className="block text-xs font-medium text-muted-foreground"
+                      >
                         アイコン（任意）
                       </label>
                       <CategoryIconPicker
@@ -233,32 +317,41 @@ function MasterDataContent() {
                         onChange={setNewItemIconName}
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-xs text-muted-foreground">場所</label>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-muted-foreground">場所</label>
                       <Select
                         value={newItemLocation}
                         onValueChange={(val) => setNewItemLocation(val as string)}
                         items={ITEM_LOCATIONS.map((loc) => ({ value: loc, label: loc }))}
                       >
-                        <SelectTrigger><SelectValue placeholder="場所を選択" /></SelectTrigger>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="場所を選択" />
+                        </SelectTrigger>
                         <SelectContent>
                           {ITEM_LOCATIONS.map((loc) => (
-                            <SelectItem key={loc} value={loc}>{loc}</SelectItem>
+                            <SelectItem key={loc} value={loc}>
+                              {loc}
+                            </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     </div>
-                    <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+
+                    <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground select-none">
                       <input
                         type="checkbox"
-                        className="h-4 w-4 rounded border-input accent-primary"
+                        className="size-4 rounded border-input accent-primary"
                         checked={newItemPackInputEnabled}
                         onChange={(e) => setNewItemPackInputEnabled(e.target.checked)}
                       />
                       <span>入数入力をデフォルト表示</span>
                     </label>
-                    <div className="space-y-1">
-                      <label className="text-xs text-muted-foreground">入数ラベル（任意）</label>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-muted-foreground">
+                        入数ラベル（任意）
+                      </label>
                       <Input
                         placeholder="例: ロール、箱"
                         maxLength={20}
@@ -270,15 +363,15 @@ function MasterDataContent() {
                 </CardContent>
               </Card>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {items.map((item) => (
                   <div
                     key={item.id}
                     data-item-id={item.id}
-                    className="flex justify-between items-center gap-3 p-3 border rounded-xl bg-card"
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-card p-3.5 ring-1 ring-border/90 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent/80 text-primary">
                         <DynamicIcon
                           name={item.icon_name}
                           className="size-5 shrink-0"
@@ -286,38 +379,59 @@ function MasterDataContent() {
                         />
                       </div>
                       <div className="min-w-0 space-y-1">
-                        <div>
-                          <span className="font-medium">{item.name}</span>
-                          <span className="text-xs text-muted-foreground ml-2">({item.base_unit_label} / 基準値: {item.base_unit_value})</span>
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="truncate text-sm font-semibold text-foreground">
+                            {item.name}
+                          </span>
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {item.base_unit_label} / 基準値: {item.base_unit_value}
+                          </span>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          <Badge variant="outline" className="text-[10px] font-normal">
+                          <Badge
+                            variant="outline"
+                            className="border-border/80 text-[11px] font-normal text-muted-foreground"
+                          >
                             {item.location?.trim() || 'その他'}
                           </Badge>
                           {item.pack_input_enabled && (
-                            <Badge variant="secondary" className="text-[10px] font-normal">
+                            <Badge variant="secondary" className="text-[11px] font-normal">
                               入数入力ON
                             </Badge>
                           )}
                           {item.pack_unit_label && (
-                            <Badge variant="outline" className="text-[10px] font-normal">
+                            <Badge
+                              variant="outline"
+                              className="border-border/80 text-[11px] font-normal text-muted-foreground"
+                            >
                               入数ラベル: {item.pack_unit_label}
                             </Badge>
                           )}
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center shrink-0">
+
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
                         aria-label={`${item.name}の設定を編集`}
                         onClick={() => handleOpenEditItem(item)}
+                        className="text-muted-foreground hover:text-foreground"
                       >
-                        <Pencil className="w-4 h-4" />
+                        <Pencil className="size-4" aria-hidden="true" />
                       </Button>
-                      <Button type="button" variant="ghost" size="icon" onClick={() => handleDeleteItem(item.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`${item.name}を削除`}
+                        onClick={() => handleDeleteItem(item.id)}
+                        className="text-muted-foreground hover:bg-negative-soft hover:text-negative-foreground"
+                      >
+                        <Trash2 className="size-4" aria-hidden="true" />
+                      </Button>
                     </div>
                   </div>
                 ))}
@@ -331,20 +445,24 @@ function MasterDataContent() {
                   }
                 }}
               >
-                <DialogContent className="sm:max-w-md rounded-2xl">
+                <DialogContent className="sm:max-w-md">
                   <DialogHeader>
                     <DialogTitle>カテゴリ設定の編集</DialogTitle>
                   </DialogHeader>
                   {editingItem && (
-                    <div className="space-y-4 mt-2">
-                      <div className="p-3 bg-muted rounded-md text-sm">
-                        <span className="font-medium">{editingItem.name}</span>
-                        <span className="text-xs text-muted-foreground ml-2">
+                    <div className="mt-1 space-y-4">
+                      <div className="rounded-xl bg-muted/60 px-3.5 py-2.5 text-sm">
+                        <span className="font-semibold text-foreground">{editingItem.name}</span>
+                        <span className="ml-2 text-xs text-muted-foreground tabular-nums">
                           ({editingItem.base_unit_label} / 基準値: {editingItem.base_unit_value})
                         </span>
                       </div>
+
                       <div className="space-y-1.5">
-                        <label htmlFor="edit-item-icon" className="text-sm font-medium">
+                        <label
+                          htmlFor="edit-item-icon"
+                          className="block text-sm font-medium text-foreground"
+                        >
                           アイコン
                         </label>
                         <CategoryIconPicker
@@ -358,10 +476,13 @@ function MasterDataContent() {
                           disabled={isSavingItem}
                         />
                       </div>
+
                       <div className="space-y-1.5">
-                        <label className="text-sm font-medium">場所</label>
+                        <label className="block text-sm font-medium text-foreground">場所</label>
                         {(() => {
-                          const locationOptions = (ITEM_LOCATIONS as readonly string[]).includes(editItemLocation)
+                          const locationOptions = (ITEM_LOCATIONS as readonly string[]).includes(
+                            editItemLocation
+                          )
                             ? [...ITEM_LOCATIONS]
                             : [...ITEM_LOCATIONS, editItemLocation]
                           return (
@@ -370,27 +491,35 @@ function MasterDataContent() {
                               onValueChange={(val) => setEditItemLocation(val as string)}
                               items={locationOptions.map((loc) => ({ value: loc, label: loc }))}
                             >
-                              <SelectTrigger><SelectValue placeholder="場所を選択" /></SelectTrigger>
+                              <SelectTrigger className="w-full">
+                                <SelectValue placeholder="場所を選択" />
+                              </SelectTrigger>
                               <SelectContent>
                                 {locationOptions.map((loc) => (
-                                  <SelectItem key={loc} value={loc}>{loc}</SelectItem>
+                                  <SelectItem key={loc} value={loc}>
+                                    {loc}
+                                  </SelectItem>
                                 ))}
                               </SelectContent>
                             </Select>
                           )
                         })()}
                       </div>
-                      <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+
+                      <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground select-none">
                         <input
                           type="checkbox"
-                          className="h-4 w-4 rounded border-input accent-primary"
+                          className="size-4 rounded border-input accent-primary"
                           checked={editPackInputEnabled}
                           onChange={(e) => setEditPackInputEnabled(e.target.checked)}
                         />
                         <span>入数入力をデフォルト表示</span>
                       </label>
+
                       <div className="space-y-1.5">
-                        <label className="text-sm font-medium">入数ラベル（任意）</label>
+                        <label className="block text-sm font-medium text-foreground">
+                          入数ラベル（任意）
+                        </label>
                         <Input
                           placeholder="例: ロール、箱"
                           maxLength={20}
@@ -401,10 +530,18 @@ function MasterDataContent() {
                           }}
                         />
                       </div>
+
                       {editItemError && (
-                        <p className="text-sm text-destructive font-medium">{editItemError}</p>
+                        <p
+                          role="alert"
+                          className="flex items-center gap-1.5 rounded-xl border border-negative-border bg-negative-soft px-3 py-2 text-xs font-medium text-negative-foreground"
+                        >
+                          <AlertCircle className="size-3.5 shrink-0 text-negative" aria-hidden="true" />
+                          <span>{editItemError}</span>
+                        </p>
                       )}
-                      <div className="flex gap-2 justify-end pt-2">
+
+                      <div className="flex justify-end gap-2 pt-2">
                         <Button
                           type="button"
                           variant="outline"
@@ -414,7 +551,11 @@ function MasterDataContent() {
                           キャンセル
                         </Button>
                         <Button type="button" onClick={handleSaveEditItem} disabled={isSavingItem}>
-                          {isSavingItem ? <Loader2 className="w-4 h-4 animate-spin" /> : '保存する'}
+                          {isSavingItem ? (
+                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            '保存する'
+                          )}
                         </Button>
                       </div>
                     </div>
@@ -424,55 +565,125 @@ function MasterDataContent() {
             </TabsContent>
 
             {/* ======================= Brand Tab ======================= */}
-            <TabsContent value="brand" className="space-y-4 pt-4">
+            <TabsContent value="brand" className="space-y-4 pt-3">
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">ブランド追加</CardTitle>
+                <CardHeader className="pb-1">
+                  <CardTitle className="text-sm font-semibold text-foreground">
+                    ブランド追加
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  <Select value={selectedItemIdForBrand} onValueChange={(val) => setSelectedItemIdForBrand(val as string)} items={items.map((i) => ({ value: i.id, label: i.name }))}>
-                    <SelectTrigger><SelectValue placeholder="属するカテゴリを選択" /></SelectTrigger>
+                  <Select
+                    value={selectedItemIdForBrand}
+                    onValueChange={(val) => setSelectedItemIdForBrand(val as string)}
+                    items={items.map((i) => ({ value: i.id, label: i.name }))}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="属するカテゴリを選択" />
+                    </SelectTrigger>
                     <SelectContent>
-                      {items.map((i) => <SelectItem key={i.id} value={i.id}>{i.name}</SelectItem>)}
+                      {items.map((i) => (
+                        <SelectItem key={i.id} value={i.id}>
+                          {i.name}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                   <div className="flex gap-2">
-                    <Input placeholder="キュキュット" value={newBrandName} onChange={(e) => setNewBrandName(e.target.value)} />
-                    <Button onClick={handleAddBrand} disabled={!selectedItemIdForBrand}><Plus className="w-4 h-4" /></Button>
+                    <Input
+                      placeholder="キュキュット"
+                      value={newBrandName}
+                      onChange={(e) => setNewBrandName(e.target.value)}
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      aria-label="ブランドを追加"
+                      onClick={handleAddBrand}
+                      disabled={!selectedItemIdForBrand}
+                    >
+                      <Plus className="size-4" aria-hidden="true" />
+                    </Button>
                   </div>
                 </CardContent>
               </Card>
 
-              <div className="space-y-2">
-                {brands.map((brand) => (
-                  <div key={brand.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
-                    <div>
-                      <div className="text-xs text-muted-foreground">{items.find((i) => i.id === brand.item_id)?.name}</div>
-                      <span className="font-medium">{brand.name}</span>
+              <div className="space-y-2.5">
+                {brands.map((brand) => {
+                  const categoryName = items.find((i) => i.id === brand.item_id)?.name
+                  return (
+                    <div
+                      key={brand.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-card p-3.5 ring-1 ring-border/90 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        {categoryName && (
+                          <div className="truncate text-xs text-muted-foreground">
+                            {categoryName}
+                          </div>
+                        )}
+                        <div className="truncate text-sm font-semibold text-foreground">
+                          {brand.name}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`${brand.name}を削除`}
+                        onClick={() => handleDeleteBrand(brand.id)}
+                        className="shrink-0 text-muted-foreground hover:bg-negative-soft hover:text-negative-foreground"
+                      >
+                        <Trash2 className="size-4" aria-hidden="true" />
+                      </Button>
                     </div>
-                    <Button variant="ghost" size="icon" onClick={() => handleDeleteBrand(brand.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </TabsContent>
 
             {/* ======================= Store Tab ======================= */}
-            <TabsContent value="store" className="space-y-4 pt-4">
+            <TabsContent value="store" className="space-y-4 pt-3">
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">店舗追加</CardTitle>
+                <CardHeader className="pb-1">
+                  <CardTitle className="text-sm font-semibold text-foreground">店舗追加</CardTitle>
                 </CardHeader>
                 <CardContent className="flex gap-2">
-                  <Input placeholder="コスモス" value={newStoreName} onChange={(e) => setNewStoreName(e.target.value)} />
-                  <Button onClick={handleAddStore}><Plus className="w-4 h-4" /></Button>
+                  <Input
+                    placeholder="コスモス"
+                    value={newStoreName}
+                    onChange={(e) => setNewStoreName(e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="icon"
+                    aria-label="店舗を追加"
+                    onClick={handleAddStore}
+                  >
+                    <Plus className="size-4" aria-hidden="true" />
+                  </Button>
                 </CardContent>
               </Card>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {stores.map((store) => (
-                  <div key={store.id} className="flex justify-between items-center p-3 border rounded-xl bg-card">
-                    <span className="font-medium">{store.name}</span>
-                    <Button variant="ghost" size="icon" onClick={() => handleDeleteStore(store.id)} className="text-destructive"><Trash2 className="w-4 h-4" /></Button>
+                  <div
+                    key={store.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-card p-3.5 ring-1 ring-border/90 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+                  >
+                    <span className="truncate text-sm font-semibold text-foreground">
+                      {store.name}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`${store.name}を削除`}
+                      onClick={() => handleDeleteStore(store.id)}
+                      className="shrink-0 text-muted-foreground hover:bg-negative-soft hover:text-negative-foreground"
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </Button>
                   </div>
                 ))}
               </div>

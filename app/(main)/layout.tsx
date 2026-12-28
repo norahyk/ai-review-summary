@@ -7,17 +7,12 @@ import { HouseholdDataGate } from '@/components/layout/household-data-gate'
 export default function MainLayout({ children }: { children: ReactNode }) {
   return (
     <AuthGuard>
-      <div className="min-h-[100dvh] bg-background flex flex-col font-sans pb-20 relative">
+      <div className="relative flex min-h-[100dvh] flex-col bg-background font-sans pb-24">
         <AppHeader />
-        <main className="flex-1 p-5 max-w-lg mx-auto w-full">
+        <main className="mx-auto w-full max-w-lg flex-1 px-4 py-5">
           <HouseholdDataGate>{children}</HouseholdDataGate>
         </main>
         <BottomNav />
-        <style dangerouslySetInnerHTML={{__html: `
-          .pb-safe {
-            padding-bottom: env(safe-area-inset-bottom, 1rem);
-          }
-        `}} />
       </div>
     </AuthGuard>
   )

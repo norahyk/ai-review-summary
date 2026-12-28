@@ -95,8 +95,8 @@ export function CategoryIconPicker({
         aria-controls={panelId}
         onClick={handleToggle}
         className={cn(
-          'flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input bg-transparent px-3 py-1 text-sm transition-colors outline-none hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
-          expanded && 'border-ring ring-3 ring-ring/30'
+          'flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 py-1 text-sm transition-colors outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50',
+          expanded && 'border-ring ring-3 ring-ring/25'
         )}
       >
         <span className="flex min-w-0 items-center gap-2">
@@ -127,7 +127,7 @@ export function CategoryIconPicker({
             event.nativeEvent.stopImmediatePropagation()
             closePanelAndRestoreFocus()
           }}
-          className="rounded-xl border border-input bg-card p-3 shadow-xs space-y-3"
+          className="rounded-xl border border-border bg-card p-3 shadow-[0_1px_2px_rgba(28,25,23,0.04)] space-y-3"
         >
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative flex-1">
@@ -191,10 +191,10 @@ export function CategoryIconPicker({
                             aria-pressed={isSelected}
                             onClick={() => handleSelect(preset.name)}
                             className={cn(
-                              'flex flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50',
+                              'flex flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25',
                               isSelected
-                                ? 'border-primary bg-primary/10 text-primary ring-1 ring-primary'
-                                : 'border-transparent bg-muted/40 text-foreground hover:bg-muted'
+                                ? 'border-primary bg-accent text-accent-foreground ring-1 ring-primary'
+                                : 'border-transparent bg-muted/50 text-foreground hover:bg-muted'
                             )}
                           >
                             <DynamicIcon
