@@ -2,18 +2,18 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import Link from 'next/link'
 import {
-  Mail,
-  User,
-  AtSign,
-  Globe,
-  Save,
-  LogOut,
-  Loader2,
-  CheckCircle2,
   AlertCircle,
-  ArrowLeft,
+  AtSign,
+  CheckCircle2,
+  Copy,
+  Globe,
+  Loader2,
+  LogOut,
+  Mail,
+  Save,
+  User,
+  Users,
 } from 'lucide-react'
 import { useAuth } from '@/app/providers/auth-provider'
 import type {
@@ -97,15 +97,9 @@ function AccountFormFields({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors py-1 px-2 -ml-2 rounded-lg hover:bg-slate-100"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          ホームに戻る
-        </Link>
-        <span className="text-xs text-slate-400 font-mono">
+      <div className="flex items-center justify-between border-b border-border/70 pb-3.5">
+        <span className="text-xs font-medium text-muted-foreground">ユーザーID</span>
+        <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
           ID: {user.uid.slice(0, 8)}...
         </span>
       </div>
@@ -113,16 +107,17 @@ function AccountFormFields({
       {/* 通知メッセージ */}
       {notification && (
         <div
-          className={`p-3.5 rounded-xl text-sm flex items-center gap-2.5 transition-all ${
+          role={notification.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-sm transition-colors ${
             notification.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/70'
-              : 'bg-rose-50 text-rose-800 border border-rose-200/70'
+              ? 'border-positive-border bg-positive-soft text-positive-foreground'
+              : 'border-negative-border bg-negative-soft text-negative-foreground'
           }`}
         >
           {notification.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="size-4 shrink-0 text-positive" aria-hidden="true" />
           ) : (
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <AlertCircle className="size-4 shrink-0 text-negative" aria-hidden="true" />
           )}
           <span className="font-medium">{notification.message}</span>
         </div>
@@ -130,12 +125,12 @@ function AccountFormFields({
 
       {/* 入力フォーム */}
       <div className="space-y-4">
-        <div>
+        <div className="space-y-1.5">
           <label
             htmlFor="email"
-            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5"
+            className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
           >
-            <Mail className="w-3.5 h-3.5 text-slate-400" />
+            <Mail className="size-3.5 text-muted-foreground" aria-hidden="true" />
             メールアドレス
           </label>
           <Input
@@ -143,19 +138,19 @@ function AccountFormFields({
             type="email"
             value={user.email ?? profile.email ?? ''}
             disabled
-            className="font-mono bg-slate-50"
+            className="bg-muted/60 font-mono text-muted-foreground"
           />
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="text-[11px] text-muted-foreground">
             メールアドレスは変更できません
           </p>
         </div>
 
-        <div>
+        <div className="space-y-1.5">
           <label
             htmlFor="fullName"
-            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5"
+            className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
           >
-            <User className="w-3.5 h-3.5 text-slate-400" />
+            <User className="size-3.5 text-muted-foreground" aria-hidden="true" />
             お名前（フルネーム）
           </label>
           <Input
@@ -168,12 +163,12 @@ function AccountFormFields({
           />
         </div>
 
-        <div>
+        <div className="space-y-1.5">
           <label
             htmlFor="username"
-            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5"
+            className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
           >
-            <AtSign className="w-3.5 h-3.5 text-slate-400" />
+            <AtSign className="size-3.5 text-muted-foreground" aria-hidden="true" />
             ユーザー名
           </label>
           <Input
@@ -186,12 +181,12 @@ function AccountFormFields({
           />
         </div>
 
-        <div>
+        <div className="space-y-1.5">
           <label
             htmlFor="website"
-            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5"
+            className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
           >
-            <Globe className="w-3.5 h-3.5 text-slate-400" />
+            <Globe className="size-3.5 text-muted-foreground" aria-hidden="true" />
             Webサイト
           </label>
           <Input
@@ -204,12 +199,12 @@ function AccountFormFields({
           />
         </div>
 
-        <div className="pt-4 border-t border-slate-100">
+        <div className="space-y-1.5 border-t border-border/70 pt-4">
           <label
             htmlFor="household_id"
-            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5"
+            className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
           >
-            <User className="w-3.5 h-3.5 text-slate-400" />
+            <Users className="size-3.5 text-muted-foreground" aria-hidden="true" />
             招待コード（世帯ID）
           </label>
           <div className="flex gap-2">
@@ -220,7 +215,7 @@ function AccountFormFields({
               placeholder="パートナーの世帯IDを入力して合流"
               value={householdId}
               onChange={(e) => setHouseholdId(e.target.value)}
-              className="font-mono text-sm"
+              className="font-mono text-sm tabular-nums"
             />
             <Button
               type="button"
@@ -230,14 +225,18 @@ function AccountFormFields({
                   await navigator.clipboard.writeText(householdId)
                   setNotification({ type: 'success', message: '招待コードをコピーしました' })
                 } catch {
-                  setNotification({ type: 'error', message: 'クリップボードへのコピーに失敗しました' })
+                  setNotification({
+                    type: 'error',
+                    message: 'クリップボードへのコピーに失敗しました',
+                  })
                 }
               }}
             >
+              <Copy className="size-3.5" aria-hidden="true" />
               コピー
             </Button>
           </div>
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
             パートナーの招待コード（世帯ID）を入力して更新すると、同じ世帯のデータを共有できます。
             <br />
             （自分のコードを相手に教えて入力してもらっても構いません）
@@ -246,21 +245,22 @@ function AccountFormFields({
       </div>
 
       {/* アクションボタン */}
-      <div className="pt-2 space-y-3">
+      <div className="space-y-2.5 pt-2">
         <Button
           type="button"
+          size="lg"
           onClick={handleUpdateProfile}
           disabled={saving}
-          className="w-full flex items-center justify-center gap-2"
+          className="w-full"
         >
           {saving ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
               <span>更新中...</span>
             </>
           ) : (
             <>
-              <Save className="w-4 h-4" />
+              <Save className="size-4" aria-hidden="true" />
               <span>プロフィールを更新</span>
             </>
           )}
@@ -269,14 +269,15 @@ function AccountFormFields({
         <Button
           type="button"
           variant="outline"
+          size="lg"
           disabled={signingOut}
           onClick={handleSignOut}
-          className="w-full flex items-center justify-center gap-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
+          className="w-full border-negative-border text-negative-foreground hover:bg-negative-soft hover:text-negative-foreground"
         >
           {signingOut ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
           ) : (
-            <LogOut className="w-4 h-4" />
+            <LogOut className="size-4" aria-hidden="true" />
           )}
           <span>ログアウト</span>
         </Button>
@@ -290,8 +291,12 @@ export default function AccountForm() {
 
   if (loading || !user || !profile) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 gap-3 text-slate-500">
-        <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex flex-col items-center justify-center gap-3 py-14 text-muted-foreground"
+      >
+        <Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" />
         <p className="text-sm font-medium">プロフィールを読み込み中...</p>
       </div>
     )

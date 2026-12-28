@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertCircle, Loader2, LogIn, Mail, Lock, UserPlus } from 'lucide-react'
+import { AlertCircle, Loader2, Lock, LogIn, Mail, ScanLine, UserPlus } from 'lucide-react'
 import { useAuth } from '@/app/providers/auth-provider'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,7 +10,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 
 export default function LoginPage() {
   const router = useRouter()
-  const { user, profile, loading, configured, signInWithGoogle, signInWithEmail, signUpWithEmail } = useAuth()
+  const {
+    user,
+    profile,
+    loading,
+    configured,
+    signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+  } = useAuth()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -48,31 +56,54 @@ export default function LoginPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex min-h-screen items-center justify-center bg-background"
+      >
+        <Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" />
+        <span className="sr-only">読み込み中</span>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50/70 p-4">
-      <Card className="w-full max-w-sm shadow-sm">
-        <CardHeader className="text-center space-y-1">
-          <CardTitle className="text-xl font-bold">ログイン</CardTitle>
-          <CardDescription>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-10">
+      <div className="mb-6 flex flex-col items-center text-center">
+        <span className="mb-3 flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-[0_2px_6px_rgba(28,25,23,0.12)]">
+          <ScanLine className="size-6" aria-hidden="true" />
+        </span>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          買い時チェッカー
+        </h1>
+        <p className="mt-1 text-xs text-muted-foreground">
+          日用品の買い時を相場から判断
+        </p>
+      </div>
+
+      <Card className="w-full max-w-sm">
+        <CardHeader className="space-y-1 text-center">
+          <CardTitle className="text-base font-semibold text-foreground">ログイン</CardTitle>
+          <CardDescription className="text-xs">
             Google アカウントまたはメールアドレスでログインしてください
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
           {!configured && (
-            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
-              Firebase の環境変数（<code>NEXT_PUBLIC_FIREBASE_*</code>）が未設定です。
+            <div
+              role="status"
+              className="rounded-xl border border-warning-border bg-warning-soft px-3.5 py-2.5 text-xs leading-relaxed text-warning-foreground"
+            >
+              Firebase の環境変数（<code className="font-mono">NEXT_PUBLIC_FIREBASE_*</code>）が未設定です。
             </div>
           )}
 
           {errorMessage && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-negative-border bg-negative-soft px-3.5 py-2.5 text-sm text-negative-foreground"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-negative" aria-hidden="true" />
               <span>{errorMessage}</span>
             </div>
           )}
@@ -81,14 +112,14 @@ export default function LoginPage() {
             type="button"
             variant="default"
             size="lg"
-            className="w-full font-bold"
+            className="w-full font-semibold"
             disabled={!configured || submitting !== null}
             onClick={handleGoogleSignIn}
           >
             {submitting === 'google' ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             ) : (
-              <svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" aria-hidden="true">
+              <svg className="size-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path
                   fill="currentColor"
                   d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.5-1.76 4.4-5.27 4.4-3.17 0-5.76-2.62-5.76-5.85s2.59-5.85 5.76-5.85c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.2 14.69 3.3 12.17 3.3 7.1 3.3 3 7.42 3 12.57s4.1 9.27 9.17 9.27c5.29 0 8.8-3.72 8.8-8.95 0-.6-.06-1.06-.14-1.79z"
@@ -100,10 +131,10 @@ export default function LoginPage() {
 
           <div className="relative">
             <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t" />
+              <span className="w-full border-t border-border/80" />
             </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-card px-2 text-muted-foreground">またはメールでログイン</span>
+            <div className="relative flex justify-center text-xs">
+              <span className="bg-card px-2.5 text-muted-foreground">またはメールでログイン</span>
             </div>
           </div>
 
@@ -115,8 +146,11 @@ export default function LoginPage() {
             }}
           >
             <div className="space-y-1.5">
-              <label htmlFor="email" className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5" />
+              <label
+                htmlFor="email"
+                className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <Mail className="size-3.5" aria-hidden="true" />
                 メールアドレス
               </label>
               <Input
@@ -131,8 +165,11 @@ export default function LoginPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="password" className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5" />
+              <label
+                htmlFor="password"
+                className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <Lock className="size-3.5" aria-hidden="true" />
                 パスワード
               </label>
               <Input
@@ -150,25 +187,27 @@ export default function LoginPage() {
               <Button
                 type="submit"
                 variant="secondary"
+                size="lg"
                 disabled={!configured || submitting !== null}
               >
                 {submitting === 'login' ? (
-                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <LogIn className="w-4 h-4 mr-1.5" />
+                  <LogIn className="size-4" aria-hidden="true" />
                 )}
                 ログイン
               </Button>
               <Button
                 type="button"
                 variant="outline"
+                size="lg"
                 disabled={!configured || submitting !== null}
                 onClick={() => void handleEmailAuth('signup')}
               >
                 {submitting === 'signup' ? (
-                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <UserPlus className="w-4 h-4 mr-1.5" />
+                  <UserPlus className="size-4" aria-hidden="true" />
                 )}
                 新規登録
               </Button>
