@@ -136,6 +136,14 @@ test.describe('Warm minimal UI (Issue #9)', () => {
     expect(longNameBox).not.toBeNull()
     expect(longNameBox!.height).toBeGreaterThan(shortNameBox!.height * 1.5)
 
+    // Same-row category cards keep matching heights within 1px tolerance
+    const shortCardBox = await shortCard.boundingBox()
+    const longCardBox = await longCard.boundingBox()
+    expect(shortCardBox).not.toBeNull()
+    expect(longCardBox).not.toBeNull()
+    expect(Math.abs(longCardBox!.y - shortCardBox!.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(longCardBox!.height - shortCardBox!.height)).toBeLessThanOrEqual(1)
+
     const shortSvg = await shortCard.locator('svg').first().boundingBox()
     const longSvg = await longCard.locator('svg').first().boundingBox()
     const shortBadge = await shortCard.locator('svg').first().locator('xpath=..').boundingBox()
@@ -170,6 +178,15 @@ test.describe('Warm minimal UI (Issue #9)', () => {
     await expect(page.getByPlaceholder('検索または新規登録...')).toHaveValue(
       /アルファソープ/
     )
+
+    // Unknown ?brand= query falls back cleanly without error
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    await page.goto('/items/item-short?brand=non-existent-brand')
+    await expect(page.getByRole('heading', { name: SHORT_NAME })).toBeVisible()
+    await expect(page.getByPlaceholder('検索または新規登録...')).toHaveValue('')
+    await expect(page.getByRole('heading', { name: 'カテゴリ全体の相場' })).toBeVisible()
+    expect(pageErrors).toEqual([])
   })
 
   test('3. ボトムナビ: /items/<id> で「判定・記録」が aria-current=page', async ({ page }) => {

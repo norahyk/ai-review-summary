@@ -107,6 +107,7 @@ export {
 } from './price-book'
 
 export {
+  formatUnitPrice,
   formatYen,
   groupPurchaseHistoryByMonth,
   type PurchaseHistoryMonthGroup,

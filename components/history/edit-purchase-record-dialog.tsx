@@ -3,7 +3,7 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Loader2, Trash2 } from 'lucide-react'
 import { useHouseholdData } from '@/app/providers/household-data-provider'
-import type { PurchaseRecordEditDraft } from '@/lib/domain'
+import { formatUnitPrice, type PurchaseRecordEditDraft } from '@/lib/domain'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -177,7 +177,7 @@ function EditPurchaseRecordDialogBody({
   const isEditDisabled = isSubmitting || isConfirmingDelete || workspace.isReferenceMissing
   const unitPricePreviewText =
     evaluation.previewUnitPrice !== null && workspace.category
-      ? `${evaluation.previewUnitPrice}円 / ${workspace.category.baseUnitLabel}`
+      ? `${formatUnitPrice(evaluation.previewUnitPrice)}円 / ${workspace.category.baseUnitLabel}`
       : '---'
 
   return (

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  formatUnitPrice,
   formatYen,
   groupPurchaseHistoryByMonth,
   type PurchaseHistoryEntry,
@@ -48,6 +49,32 @@ describe('formatYen', () => {
     expect(formatYen(Number.NaN)).toBe('---')
     expect(formatYen(Number.POSITIVE_INFINITY)).toBe('---')
     expect(formatYen(Number.NEGATIVE_INFINITY)).toBe('---')
+  })
+})
+
+describe('formatUnitPrice', () => {
+  test('formats unit prices with ja-JP thousands separators without forcing decimals by default', () => {
+    expect(formatUnitPrice(0)).toBe('0')
+    expect(formatUnitPrice(-0)).toBe('0')
+    expect(formatUnitPrice(40)).toBe('40')
+    expect(formatUnitPrice(1280)).toBe('1,280')
+    expect(formatUnitPrice(1280.5)).toBe('1,280.5')
+    expect(formatUnitPrice(1234567.8)).toBe('1,234,567.8')
+  })
+
+  test('formats unit prices with fixed fraction digits when decimals is specified', () => {
+    expect(formatUnitPrice(40, 1)).toBe('40.0')
+    expect(formatUnitPrice(1280, 1)).toBe('1,280.0')
+    expect(formatUnitPrice(1280.5, 1)).toBe('1,280.5')
+    expect(formatUnitPrice(40.56, 1)).toBe('40.6')
+    expect(formatUnitPrice(1280.5, 0)).toBe('1,281')
+  })
+
+  test('formats negative and non-finite amounts safely', () => {
+    expect(formatUnitPrice(-1280.5, 1)).toBe('-1,280.5')
+    expect(formatUnitPrice(Number.NaN)).toBe('---')
+    expect(formatUnitPrice(Number.POSITIVE_INFINITY, 1)).toBe('---')
+    expect(formatUnitPrice(Number.NEGATIVE_INFINITY)).toBe('---')
   })
 })
 
