@@ -157,7 +157,7 @@ function EditPurchaseRecordDialogBody({
       <div className="flex flex-col gap-4">
         <div
           role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive flex items-start gap-2"
+          className="rounded-xl border border-negative-border bg-negative-soft px-3.5 py-2.5 text-sm text-negative-foreground flex items-start gap-2"
         >
           <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
@@ -185,7 +185,7 @@ function EditPurchaseRecordDialogBody({
       {workspace.isReferenceMissing && (
         <div
           role="status"
-          className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-xs text-destructive flex items-start gap-2"
+          className="rounded-xl border border-negative-border bg-negative-soft px-3.5 py-2.5 text-xs text-negative-foreground flex items-start gap-2"
         >
           <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
@@ -202,13 +202,13 @@ function EditPurchaseRecordDialogBody({
           <div
             aria-labelledby={categoryLabelId}
             data-testid="edit-record-category"
-            className="rounded-lg bg-muted px-3 py-2 text-sm text-foreground flex items-center justify-between gap-2"
+            className="rounded-lg border border-border/60 bg-muted/70 px-3 py-2 text-sm text-foreground flex items-center justify-between gap-2"
           >
             <span className="font-medium truncate">
               {workspace.category?.name ?? '不明なカテゴリ'}
             </span>
             {workspace.category && (
-              <span className="text-xs text-muted-foreground shrink-0">
+              <span className="text-xs text-muted-foreground shrink-0 tabular-nums">
                 基準単位: {workspace.category.baseUnitLabel}
               </span>
             )}
@@ -287,6 +287,7 @@ function EditPurchaseRecordDialogBody({
             value={draft.purchaseDate}
             onChange={(event) => handleDraftChange({ purchaseDate: event.target.value })}
             disabled={isEditDisabled}
+            className="tabular-nums"
           />
         </div>
 
@@ -307,7 +308,7 @@ function EditPurchaseRecordDialogBody({
                   handleDraftChange({ priceWithoutTax: event.target.value })
                 }
                 disabled={isEditDisabled}
-                className="text-right font-medium"
+                className="text-right font-medium tabular-nums"
               />
               <InputGroupAddon align="inline-end">
                 <InputGroupText>円</InputGroupText>
@@ -331,7 +332,7 @@ function EditPurchaseRecordDialogBody({
                   handleDraftChange({ contentAmount: event.target.value })
                 }
                 disabled={isEditDisabled}
-                className="text-right font-medium"
+                className="text-right font-medium tabular-nums"
               />
               <InputGroupAddon align="inline-end">
                 <InputGroupText>{workspace.category?.unitSuffix || '単位'}</InputGroupText>
@@ -340,14 +341,14 @@ function EditPurchaseRecordDialogBody({
           </div>
         </div>
 
-        <div className="rounded-xl border bg-primary/5 px-3.5 py-2.5 flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-border/80 bg-accent/60 px-3.5 py-2.5 flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-muted-foreground">
             単価プレビュー
           </span>
           <output
             htmlFor={`${priceFieldId} ${amountFieldId}`}
             data-testid="unit-price-preview"
-            className="text-sm font-bold text-primary"
+            className="text-sm font-bold text-primary tabular-nums"
           >
             {unitPricePreviewText}
           </output>
@@ -355,7 +356,7 @@ function EditPurchaseRecordDialogBody({
       </div>
 
       {!workspace.isReferenceMissing && evaluation.validationError && (
-        <p className="text-xs font-medium text-destructive">
+        <p className="text-xs font-medium text-negative-foreground">
           {evaluation.validationError}
         </p>
       )}
@@ -363,7 +364,7 @@ function EditPurchaseRecordDialogBody({
       {submitError && (
         <div
           role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive flex items-start gap-2"
+          className="rounded-xl border border-negative-border bg-negative-soft px-3.5 py-2.5 text-sm text-negative-foreground flex items-start gap-2"
         >
           <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{submitError}</span>
@@ -371,8 +372,8 @@ function EditPurchaseRecordDialogBody({
       )}
 
       {isConfirmingDelete ? (
-        <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3.5 flex flex-col gap-3">
-          <p className="text-sm font-medium text-destructive">
+        <div className="rounded-xl border border-negative-border bg-negative-soft p-3.5 flex flex-col gap-3">
+          <p className="text-sm font-medium text-negative-foreground">
             本当に削除しますか？この購入記録は一覧や相場から削除されます。
           </p>
           <div className="flex items-center justify-end gap-2">
