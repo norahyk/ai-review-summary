@@ -57,6 +57,22 @@ export {
 } from './session-store'
 
 export {
+  CATEGORY_ICON_ALIASES,
+  CATEGORY_ICON_GROUPS,
+  CATEGORY_ICON_NAMES,
+  CATEGORY_ICON_PRESETS,
+  DEFAULT_CATEGORY_ICON_LABEL,
+  DEFAULT_CATEGORY_ICON_NAME,
+  filterCategoryIconGroups,
+  normalizeCategoryIconName,
+  resolveCategoryIconMeta,
+  type CategoryIconGroup,
+  type CategoryIconName,
+  type CategoryIconPreset,
+  type ResolvedCategoryIconMeta,
+} from './category-icons'
+
+export {
   createPriceBook,
   formatQuantityDisplay,
   MAX_PACK_COUNT,

@@ -1,3 +1,4 @@
+import { normalizeCategoryIconName } from './category-icons'
 import { createPriceBook, type PriceBook } from './price-book'
 import type {
   Brand,
@@ -577,7 +578,7 @@ export function createInMemoryHouseholdRepository(
       const created: Item = {
         id: `item-${nextId++}`,
         name: input.name.trim(),
-        icon_name: input.icon_name ?? null,
+        icon_name: normalizeCategoryIconName(input.icon_name),
         location: input.location ?? null,
         base_unit_label: input.base_unit_label.trim(),
         base_unit_value: Number(input.base_unit_value),
@@ -596,6 +597,9 @@ export function createInMemoryHouseholdRepository(
       }
       const updated: Item = {
         ...existing,
+        ...(patch.icon_name !== undefined
+          ? { icon_name: normalizeCategoryIconName(patch.icon_name) }
+          : {}),
         ...(patch.location !== undefined
           ? { location: normalizePackUnitLabel(patch.location) }
           : {}),

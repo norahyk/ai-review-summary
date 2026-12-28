@@ -19,6 +19,7 @@ import {
 import { getFirebaseErrorCode, translateFirestoreError } from '@/lib/firebase/firebase-errors'
 import {
   isPackageTypeValue,
+  normalizeCategoryIconName,
   normalizePurchaseRecordPayload,
   PACKAGE_TYPES,
   PurchaseRecordNotFoundError,
@@ -174,7 +175,7 @@ export function createFirestoreHouseholdRepository(
         const db = resolveDb()
         const payload = {
           name: input.name.trim(),
-          icon_name: input.icon_name ?? null,
+          icon_name: normalizeCategoryIconName(input.icon_name),
           location: normalizePackUnitLabel(input.location),
           base_unit_label: input.base_unit_label.trim(),
           base_unit_value: Number(input.base_unit_value),
@@ -191,10 +192,14 @@ export function createFirestoreHouseholdRepository(
         const db = resolveDb()
         const ref = doc(db, 'households', householdId, 'items', itemId)
         const payload: {
+          icon_name?: string | null
           location?: string | null
           pack_input_enabled: boolean
           pack_unit_label: string | null
         } = {
+          ...(patch.icon_name !== undefined
+            ? { icon_name: normalizeCategoryIconName(patch.icon_name) }
+            : {}),
           ...(patch.location !== undefined
             ? { location: normalizePackUnitLabel(patch.location) }
             : {}),

@@ -1,0 +1,177 @@
+'use client'
+
+import { useId, useMemo, useState } from 'react'
+import { ChevronDown, RotateCcw, Search } from 'lucide-react'
+import { cn } from 'cn'
+import {
+  DEFAULT_CATEGORY_ICON_LABEL,
+  filterCategoryIconGroups,
+  resolveCategoryIconMeta,
+  type CategoryIconName,
+} from '@/lib/domain'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { DynamicIcon } from '@/components/ui/dynamic-icon'
+
+export type CategoryIconPickerProps = {
+  value: string | null
+  onChange: (next: CategoryIconName | null) => void
+  id?: string
+  disabled?: boolean
+  className?: string
+}
+
+export function CategoryIconPicker({
+  value,
+  onChange,
+  id,
+  disabled = false,
+  className,
+}: CategoryIconPickerProps) {
+  const [isOpen, setIsOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const panelId = useId()
+
+  const resolved = useMemo(() => resolveCategoryIconMeta(value), [value])
+  const filteredGroups = useMemo(
+    () => filterCategoryIconGroups(searchQuery),
+    [searchQuery]
+  )
+
+  const currentLabel = resolved.isFallback
+    ? DEFAULT_CATEGORY_ICON_LABEL
+    : resolved.preset.label
+
+  const handleToggle = () => {
+    if (disabled) return
+    setIsOpen((prev) => {
+      if (prev) {
+        setSearchQuery('')
+      }
+      return !prev
+    })
+  }
+
+  const handleSelect = (name: CategoryIconName | null) => {
+    onChange(name)
+    setSearchQuery('')
+    setIsOpen(false)
+  }
+
+  const expanded = isOpen && !disabled
+
+  return (
+    <div className={cn('space-y-2', className)}>
+      <button
+        id={id}
+        type="button"
+        disabled={disabled}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={handleToggle}
+        className={cn(
+          'flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input bg-transparent px-3 py-1 text-sm transition-colors outline-none hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
+          expanded && 'border-ring ring-3 ring-ring/30'
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <DynamicIcon
+            name={value}
+            className="size-4 shrink-0 text-primary"
+            aria-hidden="true"
+          />
+          <span className="truncate font-medium text-foreground">{currentLabel}</span>
+        </span>
+        <ChevronDown
+          className={cn(
+            'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+            expanded && 'rotate-180'
+          )}
+          aria-hidden="true"
+        />
+      </button>
+
+      {expanded && (
+        <div
+          id={panelId}
+          className="rounded-xl border border-input bg-card p-3 shadow-xs space-y-3"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                aria-label="アイコンを検索"
+                placeholder="キーワードで検索（例: 洗剤、シャンプー）"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                className="pl-8 text-sm"
+              />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => handleSelect(null)}
+              className="shrink-0 self-end sm:self-auto"
+            >
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              <span>デフォルトに戻す</span>
+            </Button>
+          </div>
+
+          <div className="max-h-60 overflow-y-auto pr-1 space-y-3">
+            {filteredGroups.length === 0 ? (
+              <p
+                role="status"
+                className="py-6 text-center text-xs text-muted-foreground"
+              >
+                「{searchQuery.trim()}」に一致するアイコンが見つかりません。
+              </p>
+            ) : (
+              filteredGroups.map((group) => (
+                <div key={group.id} className="space-y-1.5">
+                  <div className="text-[11px] font-semibold text-muted-foreground px-1">
+                    {group.label}
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                    {group.icons.map((preset) => {
+                      const isSelected =
+                        !resolved.isFallback && resolved.canonicalName === preset.name
+                      return (
+                        <button
+                          key={preset.name}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => handleSelect(preset.name)}
+                          className={cn(
+                            'flex flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50',
+                            isSelected
+                              ? 'border-primary bg-primary/10 text-primary ring-1 ring-primary'
+                              : 'border-transparent bg-muted/40 text-foreground hover:bg-muted'
+                          )}
+                        >
+                          <DynamicIcon
+                            name={preset.name}
+                            className="size-5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="text-[11px] leading-tight line-clamp-2">
+                            {preset.label}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
